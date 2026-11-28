@@ -37,6 +37,24 @@ func initSteps(local, members bool) initStepper {
 	return s
 }
 
+// asWorkspace names the cloud step after what it binds: a workspace folder
+// is a workspace in the cloud, not a Project.
+func (s initStepper) asWorkspace() initStepper {
+	out := slices.Clone(s)
+	if i := slices.Index(out, "Project"); i >= 0 {
+		out[i] = "Workspace"
+	}
+	return out
+}
+
+// cloud is the step that picks the cloud Project (or workspace).
+func (s initStepper) cloud() tui.Step {
+	if slices.Contains(s, "Workspace") {
+		return s.step("Workspace")
+	}
+	return s.step("Project")
+}
+
 func (s initStepper) step(title string) tui.Step {
 	for i, t := range s {
 		if t == title {

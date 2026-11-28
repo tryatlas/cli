@@ -134,10 +134,10 @@ func TestWorkspaceAddGroupsTheProjectsInTheCloud(t *testing.T) {
 	if !slices.Contains(reg.changes, `PATCH ws_acme-shop {"kind":"group"}`) {
 		t.Fatalf("changes: %v", reg.changes)
 	}
-	if fe := reg.find("ws_frontend"); fe == nil || fe["parentId"] != "ws_acme-shop" {
+	if fe := reg.find("ws_acme-shop-frontend"); fe == nil || fe["parentId"] != "ws_acme-shop" {
 		t.Fatalf("frontend: %v (%v)", fe, reg.changes)
 	}
-	if !strings.Contains(out, "frontend: Project in the workspace (Atlas / frontend, created; in the workspace's group).") {
+	if !strings.Contains(out, "frontend: Project in the workspace (Atlas / frontend, created as acme-shop-frontend; in the workspace's group).") {
 		t.Fatalf("output: %s", out)
 	}
 	// Without a terminal and without --yes a matched Project is not moved.
@@ -158,7 +158,7 @@ func TestWorkspaceAddGroupsTheProjectsInTheCloud(t *testing.T) {
 		t.Fatalf("upgrade output: %s", out)
 	}
 	sig, err := os.ReadFile(clistate.Path(mother, tagsMarker))
-	if err != nil || strings.TrimSpace(string(sig)) != "ws_acme-shop:ws_backend,ws_frontend" {
+	if err != nil || strings.TrimSpace(string(sig)) != "ws_acme-shop:ws_acme-shop-frontend,ws_backend" {
 		t.Fatalf("tags marker: %q %v", sig, err)
 	}
 
@@ -207,7 +207,7 @@ func TestAWorkspaceThatCannotBeAGroupStillBindsItsProjects(t *testing.T) {
 	if !strings.Contains(out, "Cloud: the workspace's cloud Project acme-shop could not become a workspace in the cloud") {
 		t.Fatalf("output: %s", out)
 	}
-	if b := binding(t, frontend); b.RemoteWorkspaceID == nil || *b.RemoteWorkspaceID != "ws_frontend" {
+	if b := binding(t, frontend); b.RemoteWorkspaceID == nil || *b.RemoteWorkspaceID != "ws_acme-shop-frontend" {
 		t.Fatalf("frontend: %+v", b)
 	}
 	for _, c := range reg.changes {
@@ -382,6 +382,71 @@ func TestInitAsksTheNewProjectsName(t *testing.T) {
 		t.Fatalf("created %v", created)
 	}
 	if b := binding(t, dir); *b.RemoteWorkspaceID != "ws_new" || *b.Slug != "lilygo-v2" {
+		t.Fatalf("binding: %+v", b)
+	}
+}
+
+// A workspace folder's cloud step is a workspace's: "Workspace" and
+// "Workspace name", and its questions say workspace.
+func TestInitNamesTheCloudStepAfterAWorkspace(t *testing.T) {
+	mother, _, _ := workspaceDir(t)
+	installFakeAuth(t, routes())
+	var created map[string]any
+	f := installFakeIngest(t, map[string]string{})
+	f.respond = func(method, uri, body string) (string, bool) {
+		path, _, _ := strings.Cut(uri, "?")
+		switch {
+		case method == "GET" && path == "/workspaces":
+			return `{"workspaces":[{"id":"ws_cli","slug":"cli","name":"cli"}]}`, true
+		case strings.HasPrefix(path, "/workspaces/slug-available"):
+			return `{"available":true}`, true
+		case method == "POST" && path == "/workspaces":
+			_ = json.Unmarshal([]byte(body), &created)
+			return `{"workspaceId":"ws_erp"}`, true
+		}
+		return "", false
+	}
+	if code, _, e := runCmd(t, "login", "--no-browser"); code != 0 {
+		t.Fatal(e)
+	}
+	oldI, oldS, oldM, oldN := interactive, chooseStep, chooseMany, chooseName
+	t.Cleanup(func() { interactive, chooseStep, chooseMany, chooseName = oldI, oldS, oldM, oldN })
+	interactive = func() bool { return true }
+	var steps []string
+	chooseStep = func(s tui.Step, question string, choices []tui.Choice, _ int) (int, error) {
+		steps = append(steps, s.Title+": "+question)
+		switch {
+		case strings.HasPrefix(question, "Which workspace in Atlas?"):
+			if last := choices[len(choices)-1]; last.Label != "+ Create a new workspace" {
+				t.Errorf("create row: %+v", last)
+			}
+			return len(choices) - 1, nil
+		case strings.HasPrefix(question, "Download the memory search model"):
+			return 1, nil
+		}
+		t.Fatalf("an unexpected question: %s: %q", s.Title, question)
+		return 0, nil
+	}
+	chooseMany = func(_ tui.Step, _, _ string, _ []tui.Choice, _ []bool) ([]int, error) { return nil, nil }
+	var nameStep, nameQuestion string
+	chooseName = func(s tui.Step, question, _ string, _ string, _ func(string) string) (string, error) {
+		nameStep, nameQuestion = s.Title, question
+		return "ERP", nil
+	}
+	code, out, e := runCmd(t, "init", "--workspace", "--sync", "off", "--agents", "claude-code")
+	if code != 0 {
+		t.Fatalf("init: %d %s %s", code, out, e)
+	}
+	if len(steps) == 0 || !strings.HasPrefix(steps[0], "Workspace: Which workspace in Atlas?") {
+		t.Fatalf("steps: %q", steps)
+	}
+	if nameStep != "Workspace name" || nameQuestion != "Name the new workspace in Atlas" {
+		t.Fatalf("name step %q: %q", nameStep, nameQuestion)
+	}
+	if created["name"] != "ERP" || created["slug"] != "erp" {
+		t.Fatalf("created %v", created)
+	}
+	if b := binding(t, mother); *b.RemoteWorkspaceID != "ws_erp" {
 		t.Fatalf("binding: %+v", b)
 	}
 }

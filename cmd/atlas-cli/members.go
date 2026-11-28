@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
 	"github.com/tryatlas/cli/internal/auth"
 	"github.com/tryatlas/cli/internal/capture/store"
@@ -220,39 +219,59 @@ func (mb *memberBinder) cloudProject(ctx context.Context, dir string, fp project
 			return ws, "connected: " + got.Reason, nil
 		}
 	}
-	var tried []string
-	for _, slug := range []string{slugify(name), slugify(filepath.Base(mb.ws) + "-" + name)} {
-		if slug == "" {
-			continue
-		}
-		tried = append(tried, slug)
-		free, err := mb.ic.SlugAvailable(ctx, mb.org.ID, slug)
-		if err != nil {
-			return ingest.Workspace{}, "", err
-		}
-		if !free {
-			continue
-		}
-		req := ingest.CreateRequest{OrgID: mb.org.ID, Slug: slug, Visibility: mb.vis, Name: &name,
-			RootCommitSHA: fp.RootCommitSHA, GitURL: fp.GitURL, ParentID: mb.group.parent()}
-		id, err := mb.ic.Create(ctx, req)
-		if ingest.CodeOf(err) == "group_full" { // made on its own; place says so
-			req.ParentID = nil
-			id, err = mb.ic.Create(ctx, req)
-		}
-		if errors.Is(err, ingest.ErrSlugTaken) {
-			continue
-		}
-		if err != nil {
-			return ingest.Workspace{}, "", err
-		}
-		if req.ParentID != nil {
-			mb.group.created(id)
-		}
-		return ingest.Workspace{ID: id, Slug: slug, Name: &name}, "created", nil
+	// A Project in a workspace is slugged under it: `web` in `shop` is
+	// `shop-web` (server ADR-0032, amended), so two products' `web` never
+	// contend. Sent prefixed, so a server without groups names it the same.
+	slug := ingest.MemberSlug(mb.workspaceSlug(), slugify(name))
+	if slug == "" {
+		return ingest.Workspace{}, "", fmt.Errorf("cannot make a handle from %q; atlas-cli init --create --slug <handle> in %s", name, dir)
 	}
-	return ingest.Workspace{}, "", fmt.Errorf("no Project in %s matches it and the handles %s are taken; atlas-cli init --create --slug <handle> in %s",
-		mb.org.Name, strings.Join(tried, " and "), dir)
+	a, err := mb.ic.SlugCheck(ctx, mb.org.ID, slug)
+	if err != nil {
+		return ingest.Workspace{}, "", err
+	}
+	if !a.Available {
+		why := "is taken"
+		if a.Reason == ingest.SlugHeldByDeleted {
+			why = "is still held by a deleted Project (delete it permanently on the web to free it)"
+		}
+		return ingest.Workspace{}, "", fmt.Errorf("no Project in %s matches it and the handle %s %s; atlas-cli init --create --slug <handle> in %s",
+			mb.org.Name, slug, why, dir)
+	}
+	req := ingest.CreateRequest{OrgID: mb.org.ID, Slug: slug, Visibility: mb.vis, Name: &name,
+		RootCommitSHA: fp.RootCommitSHA, GitURL: fp.GitURL, ParentID: mb.group.parent()}
+	id, got, err := mb.ic.CreateProject(ctx, req)
+	if ingest.CodeOf(err) == "group_full" { // made on its own; place says so
+		req.ParentID = nil
+		id, got, err = mb.ic.CreateProject(ctx, req)
+	}
+	if errors.Is(err, ingest.ErrSlugTaken) {
+		return ingest.Workspace{}, "", fmt.Errorf("no Project in %s matches it and the handle %s was just taken; atlas-cli init --create --slug <handle> in %s",
+			mb.org.Name, slug, dir)
+	}
+	if err != nil {
+		return ingest.Workspace{}, "", err
+	}
+	if req.ParentID != nil {
+		mb.group.created(id, got)
+	}
+	return ingest.Workspace{ID: id, Slug: got, Name: &name}, "created as " + got, nil
+}
+
+// workspaceSlug is the slug of the workspace folder's cloud Project: what its
+// Projects' slugs start with. Read from the organisation's list when the
+// group has it, else from the workspace's binding, else made from the
+// folder's name.
+func (mb *memberBinder) workspaceSlug() string {
+	if mb.group != nil {
+		if w, ok := mb.group.reg.Find(mb.group.id); ok && w.Slug != "" {
+			return w.Slug
+		}
+	}
+	if mb.wsb != nil && mb.wsb.Slug != nil && *mb.wsb.Slug != "" {
+		return *mb.wsb.Slug
+	}
+	return slugify(filepath.Base(mb.ws))
 }
 
 // bindMembers binds each folder as a member Project, one line each. A folder

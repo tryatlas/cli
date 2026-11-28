@@ -137,6 +137,9 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		candidates = len(memberCandidates(ctx, launch))
 	}
 	steps := initSteps(local, candidates > 0)
+	if workspace {
+		steps = steps.asWorkspace()
+	}
 
 	if err := bindFolder(cmd, a, sess, local, launch, scope, wantOrg, steps); err != nil {
 		return err
@@ -226,7 +229,7 @@ func bindFolder(cmd *cobra.Command, a *auth.Auth, sess *auth.Session, local bool
 		return err
 	}
 	ic := ingest.New(hosts.Ingest(), a.Tokens())
-	ws, how, err := pickProject(cmd, ic, org, launch, fp, steps.step("Project"))
+	ws, how, err := pickProject(cmd, ic, org, launch, fp, steps.cloud())
 	if err != nil {
 		return err
 	}
@@ -375,7 +378,8 @@ func pickProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch str
 		}
 		return ws, how, err
 	}
-	newLabel := tui.Choice{Label: "+ Create a new Project", Detail: "you name it next"}
+	noun := cloudNoun(step)
+	newLabel := tui.Choice{Label: "+ Create a new " + noun, Detail: "you name it next"}
 	if n, _ := flags.GetString("name"); n != "" {
 		newLabel.Detail = "“" + n + "”"
 	}
@@ -403,7 +407,7 @@ func pickProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch str
 			}
 			choices := workspaceChoices(opts)
 			choices[0].Detail = "matches this repository (" + res.Reason + ")"
-			i, err := chooseStep(step, "Which Project in "+org.Name+"?", append(choices, newLabel), 0)
+			i, err := chooseStep(step, "Which "+noun+" in "+org.Name+"?", append(choices, newLabel), 0)
 			switch {
 			case err != nil:
 				return ingest.Workspace{}, "", err
@@ -436,7 +440,7 @@ func pickProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch str
 		}
 		return ingest.Workspace{}, "", fmt.Errorf("no Project matches this repository; pass --project <id> (%s) or --create", workspaceList(list))
 	}
-	i, err := chooseStep(step, "Which Project in "+org.Name+"?", append(workspaceChoices(list), newLabel), len(list))
+	i, err := chooseStep(step, "Which "+noun+" in "+org.Name+"?", append(workspaceChoices(list), newLabel), len(list))
 	if err != nil {
 		return ingest.Workspace{}, "", err
 	}
@@ -444,6 +448,15 @@ func pickProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch str
 		return createProject(cmd, ic, org, launch, fp, step)
 	}
 	return connect(list[i].ID, &list[i].Slug)
+}
+
+// cloudNoun is what the cloud step binds, as its questions say it: a
+// "workspace" for a workspace folder, else a "Project".
+func cloudNoun(step tui.Step) string {
+	if step.Title == "Workspace" {
+		return "workspace"
+	}
+	return "Project"
 }
 
 // createProject makes a new cloud Project. On a terminal, unless --name or
@@ -471,17 +484,19 @@ func createProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch s
 			hint = "its handle: " + fixedSlug + " (--slug)"
 		}
 		var err error
-		name, err = chooseName(tui.Step{N: step.N, Total: step.Total, Title: "Project name"},
-			"Name the new Project in "+org.Name, hint, filepath.Base(launch), func(v string) string {
+		name, err = chooseName(tui.Step{N: step.N, Total: step.Total, Title: step.Title + " name"},
+			"Name the new "+cloudNoun(step)+" in "+org.Name, hint, filepath.Base(launch), func(v string) string {
 				slug := slugOf(v)
 				if slug == "" {
 					return "use letters or digits: the handle is made from them"
 				}
-				free, err := ic.SlugAvailable(ctx, org.ID, slug)
+				a, err := ic.SlugCheck(ctx, org.ID, slug)
 				switch {
 				case err != nil:
 					return "could not check the handle: " + err.Error()
-				case !free:
+				case !a.Available && a.Reason == ingest.SlugHeldByDeleted:
+					return fmt.Sprintf("a deleted Project in %s still holds the handle %q; pick another name, or delete it permanently on the web (Projects → Deleted)", org.Name, slug)
+				case !a.Available:
 					return fmt.Sprintf("the handle %q is taken in %s; pick another name", slug, org.Name)
 				}
 				return ""
@@ -497,9 +512,11 @@ func createProject(cmd *cobra.Command, ic *ingest.Client, org auth.Org, launch s
 	if slug == "" {
 		return ingest.Workspace{}, "", fmt.Errorf("cannot make a handle from %q; pass --slug", name)
 	}
-	if free, err := ic.SlugAvailable(ctx, org.ID, slug); err != nil {
+	if a, err := ic.SlugCheck(ctx, org.ID, slug); err != nil {
 		return ingest.Workspace{}, "", err
-	} else if !free {
+	} else if !a.Available && a.Reason == ingest.SlugHeldByDeleted {
+		return ingest.Workspace{}, "", fmt.Errorf("a deleted Project in %s still holds the handle %q; pass another with --name or --slug, or delete it permanently on the web (Projects → Deleted)", org.Name, slug)
+	} else if !a.Available {
 		return ingest.Workspace{}, "", fmt.Errorf("the Project handle %q is taken in %s; pass another with --name or --slug", slug, org.Name)
 	}
 	id, err := ic.Create(ctx, ingest.CreateRequest{OrgID: org.ID, Slug: slug, Visibility: vis, Name: &name,

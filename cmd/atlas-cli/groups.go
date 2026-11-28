@@ -119,10 +119,10 @@ func (g *cloudGroup) parent() *string {
 	return &g.id
 }
 
-// created records a member Project created with parent().
-func (g *cloudGroup) created(id string) {
+// created records a member Project created with parent(), under slug.
+func (g *cloudGroup) created(id, slug string) {
 	if g != nil && g.on {
-		g.put(ingest.Workspace{ID: id, ParentID: &g.id})
+		g.put(ingest.Workspace{ID: id, Slug: slug, ParentID: &g.id})
 	}
 }
 
@@ -162,6 +162,11 @@ func (g *cloudGroup) place(ctx context.Context, name, id string) string {
 		got.ParentID = &g.id
 	}
 	g.put(got)
+	// Moved in, the server slugs it under the workspace where it can (server
+	// ADR-0032, amended): say so when its handle changed.
+	if got.Slug != "" && got.Slug != w.Slug {
+		return "put in the workspace's group, now " + got.Slug
+	}
 	return "put in the workspace's group"
 }
 

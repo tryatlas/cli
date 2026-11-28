@@ -252,8 +252,8 @@ func commitRepo(t *testing.T, dir, origin string) {
 }
 
 // In a cloud workspace each repository matches its cloud Project by git
-// fingerprint, or gets a new one (named after the workspace and the folder
-// when the folder's handle is taken), in the workspace's organisation.
+// fingerprint, or gets a new one slugged under the workspace
+// (workspace-folder, server ADR-0032 amended), in the workspace's organisation.
 func TestWorkspaceAddInTheCloud(t *testing.T) {
 	mother, frontend, backend := workspaceDir(t)
 	commitRepo(t, backend, "https://github.com/Acme/backend.git")
@@ -267,7 +267,7 @@ func TestWorkspaceAddInTheCloud(t *testing.T) {
 		case method == "POST" && uri == "/workspaces/connect":
 			return `{"status":"none"}`, true
 		case strings.HasPrefix(uri, "/workspaces/slug-available"):
-			return fmt.Sprintf(`{"available":%v}`, !strings.HasSuffix(uri, "slug=frontend")), true
+			return `{"available":true}`, true
 		case method == "POST" && uri == "/workspaces":
 			var req struct {
 				Slug string `json:"slug"`
@@ -292,7 +292,7 @@ func TestWorkspaceAddInTheCloud(t *testing.T) {
 		t.Fatalf("add --all: %d %s %s", code, out, e)
 	}
 	if !strings.Contains(out, "backend: Project in the workspace (Atlas / backend, matched by root commit).") ||
-		!strings.Contains(out, "frontend: Project in the workspace (Atlas / frontend, created).") {
+		!strings.Contains(out, "frontend: Project in the workspace (Atlas / frontend, created as acme-shop-frontend).") {
 		t.Fatalf("output: %s", out)
 	}
 	be, fe := binding(t, backend), binding(t, frontend)

@@ -170,6 +170,22 @@ func TestInitCreate(t *testing.T) {
 	}
 }
 
+func TestInitCreateSaysADeletedProjectHoldsTheName(t *testing.T) {
+	gitRepo(t)
+	installFakeAuth(t, routes())
+	f := installFakeIngest(t, map[string]string{
+		"GET /workspaces/slug-available": `{"slug":"backend","available":false,"reason":"deleted"}`,
+	})
+	_, _, _ = runCmd(t, "login", "--no-browser")
+	code, _, e := runCmd(t, "init", "--create")
+	if code != 1 || !strings.Contains(e, "a deleted Project") || !strings.Contains(e, "delete it permanently") {
+		t.Fatalf("exit %d: %s", code, e)
+	}
+	if _, ok := f.bodies["POST /workspaces"]; ok {
+		t.Fatal("nothing should be created")
+	}
+}
+
 func TestInitWithoutMatchNeedsAFlagWhenNotInteractive(t *testing.T) {
 	gitRepo(t)
 	installFakeAuth(t, routes())
