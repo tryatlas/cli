@@ -121,15 +121,21 @@ commit in a Project links to the session that wrote it, wherever it started.
 has workspace groups:
 
 ```
-Atlas cloud
-▣ acme-shop          the whole product: every session, one timeline
- ├─ ▢ frontend       its own sessions, plus those tagged frontend
- ├─ ▢ backend
- └─ ▢ mobile
+Atlas cloud                    slug
+▣ acme-shop                    acme-shop            the whole product: every session, one timeline
+ ├─ ▢ frontend                 acme-shop-frontend   its own sessions, plus those tagged frontend
+ ├─ ▢ backend                  acme-shop-backend
+ └─ ▢ mobile                   acme-shop-mobile
 ```
 
 - The workspace's cloud Project becomes the group when its first Project is
   added, and new Projects are created inside it.
+- A Project in a workspace is slugged under it: `<workspace>-<folder>`, so
+  `frontend` in `acme-shop` is `acme-shop-frontend` and another product's
+  `frontend` never clashes with it. Its name stays `frontend`. A Project moved
+  into the group takes the prefix too, when that slug is free.
+- Deleting the workspace on the web asks whether its Projects go with it;
+  by default they stay, each on its own.
 - A Project the CLI finds in the cloud by its git history is moved into the
   group only after you say yes on a terminal, or with `--yes`.
 - Sessions sent before a Project was in the group are sent again once, so

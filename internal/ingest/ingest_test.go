@@ -105,6 +105,20 @@ func TestErrorsAndConflicts(t *testing.T) {
 	}
 }
 
+func TestSlugCheckSaysWhenADeletedProjectHoldsIt(t *testing.T) {
+	answer := `{"slug":"erp","available":false,"reason":"deleted"}`
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) })
+	a, err := c.SlugCheck(context.Background(), "org_1", "erp")
+	if err != nil || a.Available || a.Reason != SlugHeldByDeleted {
+		t.Fatalf("%+v %v", a, err)
+	}
+	// A server before ADR-0033 says nothing about why.
+	answer = `{"slug":"erp","available":false}`
+	if a, err = c.SlugCheck(context.Background(), "org_1", "erp"); err != nil || a.Available || a.Reason != "" {
+		t.Fatalf("old server: %+v %v", a, err)
+	}
+}
+
 func TestRegistryReadsGroupsAndAServerWithoutThem(t *testing.T) {
 	answer := `{"workspaces":[{"id":"g","slug":"fleet","kind":"group","parentId":null},{"id":"a","slug":"api","kind":"workspace","parentId":"g"}],"groups":true}`
 	c := server(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) })
@@ -158,5 +172,18 @@ func TestUngroupSendsANullParent(t *testing.T) {
 	b, err := json.Marshal(UpdateRequest{Ungroup: true})
 	if err != nil || string(b) != `{"parentId":null}` {
 		t.Fatalf("%s %v", b, err)
+	}
+}
+
+func TestMemberSlugPrefixesOnce(t *testing.T) {
+	for _, c := range []struct{ ws, slug, want string }{
+		{"shop", "web", "shop-web"},
+		{"shop", "shop-web", "shop-web"},
+		{"shop", "shopping", "shop-shopping"},
+		{"", "web", "web"},
+	} {
+		if got := MemberSlug(c.ws, c.slug); got != c.want {
+			t.Errorf("MemberSlug(%q, %q) = %q, want %q", c.ws, c.slug, got, c.want)
+		}
 	}
 }

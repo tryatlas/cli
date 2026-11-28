@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -234,14 +235,31 @@ func CodeOf(err error) string {
 // SlugAvailable asks whether a Project slug is free in an organisation. A 409
 // also means taken.
 func (c *Client) SlugAvailable(ctx context.Context, orgID, slug string) (bool, error) {
-	var out struct {
-		Available bool `json:"available"`
-	}
+	a, err := c.SlugCheck(ctx, orgID, slug)
+	return a.Available, err
+}
+
+// SlugAnswer is GET /workspaces/slug-available whole.
+type SlugAnswer struct {
+	Available bool `json:"available"`
+	// Reason says why a slug is taken where the server knows: SlugHeldByDeleted
+	// when only a deleted Project holds it (server ADR-0033). Empty otherwise,
+	// and from a server that predates it.
+	Reason string `json:"reason,omitempty"`
+}
+
+// SlugHeldByDeleted is the reason a slug only a deleted Project holds is taken:
+// deleting that Project permanently frees it.
+const SlugHeldByDeleted = "deleted"
+
+// SlugCheck is SlugAvailable with the reason a slug is taken.
+func (c *Client) SlugCheck(ctx context.Context, orgID, slug string) (SlugAnswer, error) {
+	var out SlugAnswer
 	err := c.do(ctx, http.MethodGet, "/workspaces/slug-available?orgId="+url.QueryEscape(orgID)+"&slug="+url.QueryEscape(slug), nil, &out)
 	if StatusOf(err) == http.StatusConflict {
-		return false, nil
+		return SlugAnswer{}, nil
 	}
-	return out.Available, err
+	return out, err
 }
 
 // CreateRequest is POST /workspaces. Optional fields are omitted, never null.
@@ -261,24 +279,48 @@ var ErrSlugTaken = errors.New("that Project handle is taken in this organisation
 
 // Create makes a cloud Project and returns its id.
 func (c *Client) Create(ctx context.Context, req CreateRequest) (string, error) {
+	id, _, err := c.CreateProject(ctx, req)
+	return id, err
+}
+
+// CreateProject makes a cloud Project and returns its id and the slug the
+// server registered it under: in a group that is the group's slug, a hyphen
+// and the one sent (server ADR-0032, amended). A server that echoes none is
+// read as having kept the one sent.
+func (c *Client) CreateProject(ctx context.Context, req CreateRequest) (string, string, error) {
 	var out struct {
 		WorkspaceID string `json:"workspaceId"`
 		ID          string `json:"id"`
+		Slug        string `json:"slug"`
 	}
 	err := c.do(ctx, http.MethodPost, "/workspaces", req, &out)
 	if StatusOf(err) == http.StatusConflict {
-		return "", ErrSlugTaken
+		return "", "", ErrSlugTaken
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	slug := out.Slug
+	if slug == "" {
+		slug = req.Slug
 	}
 	if out.WorkspaceID != "" {
-		return out.WorkspaceID, nil
+		return out.WorkspaceID, slug, nil
 	}
 	if out.ID != "" {
-		return out.ID, nil
+		return out.ID, slug, nil
 	}
-	return "", errors.New("the ingest server created the Project but returned no id")
+	return "", "", errors.New("the ingest server created the Project but returned no id")
+}
+
+// MemberSlug is the slug of a Project in a workspace: the workspace's slug,
+// a hyphen, the Project's own (server ADR-0032, amended). One that already
+// starts with the workspace's is left as it is.
+func MemberSlug(workspaceSlug, slug string) string {
+	if workspaceSlug == "" || strings.HasPrefix(slug, workspaceSlug+"-") {
+		return slug
+	}
+	return workspaceSlug + "-" + slug
 }
 
 // ConnectRequest is POST /workspaces/connect.
