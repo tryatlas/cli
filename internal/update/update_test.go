@@ -68,6 +68,48 @@ func TestDownloadVerifiesAndExtracts(t *testing.T) {
 	}
 }
 
+// latestServer answers the release page's /latest redirect with webStatus
+// (302 to the tag's page, or an error) and the API with apiStatus.
+func latestServer(t *testing.T, webStatus, apiStatus int) Source {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		if webStatus == http.StatusFound {
+			http.Redirect(w, r, "/releases/tag/v2.0.0", http.StatusFound)
+			return
+		}
+		w.WriteHeader(webStatus)
+	})
+	mux.HandleFunc("/releases/tag/", func(w http.ResponseWriter, _ *http.Request) { t.Error("the tag's page must not be fetched") })
+	mux.HandleFunc("/api/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
+		if apiStatus != http.StatusOK {
+			w.WriteHeader(apiStatus)
+			return
+		}
+		fmt.Fprint(w, `{"tag_name":"v1.0.0"}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return Source{Web: srv.URL + "/releases", API: srv.URL + "/api", HTTP: srv.Client()}
+}
+
+func TestLatestReadsTheReleasePageRedirectBeforeTheAPI(t *testing.T) {
+	ctx := context.Background()
+	// The API's rate limit (403) does not matter while the release page answers.
+	if tag, err := latestServer(t, http.StatusFound, http.StatusForbidden).Latest(ctx); err != nil || tag != "v2.0.0" {
+		t.Fatalf("%q %v", tag, err)
+	}
+	// The release page failing falls back to the API.
+	if tag, err := latestServer(t, http.StatusServiceUnavailable, http.StatusOK).Latest(ctx); err != nil || tag != "v1.0.0" {
+		t.Fatalf("%q %v", tag, err)
+	}
+	// Both failing, a rate limit says so and how to go on.
+	_, err := latestServer(t, http.StatusServiceUnavailable, http.StatusForbidden).Latest(ctx)
+	if err == nil || !strings.Contains(err.Error(), "rate limit") || !strings.Contains(err.Error(), "--version") {
+		t.Fatalf("want the rate limit explained: %v", err)
+	}
+}
+
 func TestReplaceKeepsTheModeAndSwapsAtomically(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "atlas")
 	_ = os.WriteFile(p, []byte("old"), 0o700)

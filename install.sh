@@ -170,10 +170,13 @@ case "$(uname -m)" in
   *) fail "unsupported CPU $(uname -m)" ;;
 esac
 
+# fetch URL FILE; landing URL prints where URL redirects to in the end.
 if has curl; then
   fetch() { curl -fsL "$1" -o "$2"; }
+  landing() { curl -fsLI -o /dev/null -w '%{url_effective}' "$1"; }
 elif has wget; then
   fetch() { wget -q "$1" -O "$2"; }
+  landing() { wget -q -S --spider "$1" 2>&1 | sed -n 's/^ *[Ll]ocation: *//p' | tail -n 1; }
 else
   fail "needs curl or wget"
 fi
@@ -212,12 +215,20 @@ if [ -z "${ATLAS_BASE_URL:-}" ] && has gh && gh release list -R "$repo" --limit 
   use_gh=yes
 fi
 
+# The latest tag: from where the release page's /latest redirects
+# (.../releases/tag/v1.2.3), which is not under the API's rate limit of 60
+# requests an hour for each address; the API is the fallback.
 version="${ATLAS_VERSION:-}"
 if [ -z "$version" ]; then
   step Checking "the latest release on GitHub"
   if [ "$use_gh" = yes ]; then
     version="$(gh release view -R "$repo" --json tagName --jq .tagName 2>/dev/null || true)"
-  elif fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/latest.json" 2>/dev/null; then
+  fi
+  if [ -z "$version" ]; then
+    url="$(landing "https://github.com/$repo/releases/latest" 2>/dev/null || true)"
+    case "$url" in */releases/tag/?*) version="${url##*/releases/tag/}" ;; esac
+  fi
+  if [ -z "$version" ] && fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/latest.json" 2>/dev/null; then
     version="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)"
   fi
   [ -n "$version" ] || fail "could not reach GitHub for the latest release (set ATLAS_VERSION to pick one)"
