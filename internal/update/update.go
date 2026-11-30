@@ -32,6 +32,7 @@ const maxArchive = 128 << 20
 
 // Source is where releases are read from; tests point it at a fake.
 type Source struct {
+	Web  string // https://github.com/<repo>/releases
 	API  string // https://api.github.com/repos/<repo>
 	Base string // https://github.com/<repo>/releases/download
 	HTTP *http.Client
@@ -40,8 +41,8 @@ type Source struct {
 // GitHub is the real source. ATLAS_UPDATE_BASE_URL replaces the download
 // base, as ATLAS_BASE_URL does for the installer.
 func GitHub() Source {
-	s := Source{API: "https://api.github.com/repos/" + Repo, Base: "https://github.com/" + Repo + "/releases/download",
-		HTTP: &http.Client{Timeout: 2 * time.Minute}}
+	s := Source{Web: "https://github.com/" + Repo + "/releases", API: "https://api.github.com/repos/" + Repo,
+		Base: "https://github.com/" + Repo + "/releases/download", HTTP: &http.Client{Timeout: 2 * time.Minute}}
 	if b := os.Getenv("ATLAS_UPDATE_BASE_URL"); b != "" {
 		s.Base = strings.TrimRight(b, "/")
 	}
@@ -60,7 +61,7 @@ func (s Source) get(ctx context.Context, url string, limit int64) ([]byte, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return nil, &statusError{url: url, code: resp.StatusCode, status: resp.Status}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -72,9 +73,31 @@ func (s Source) get(ctx context.Context, url string, limit int64) ([]byte, error
 	return b, nil
 }
 
-// Latest is the tag of the latest published release, "v0.4.0".
+// statusError is an answer other than 200 OK.
+type statusError struct {
+	url    string
+	code   int
+	status string
+}
+
+func (e *statusError) Error() string { return e.url + ": " + e.status }
+
+// Latest is the tag of the latest published release, "v0.4.0". It reads
+// the redirect of the release page's /latest (to .../releases/tag/v0.4.0)
+// first: that page is not under the API's rate limit of 60 requests an hour
+// for each address, which a shared network or CI runs through. The API is
+// the fallback.
 func (s Source) Latest(ctx context.Context) (string, error) {
+	if s.Web != "" {
+		if tag, err := s.latestFromPage(ctx); err == nil {
+			return tag, nil
+		}
+	}
 	b, err := s.get(ctx, s.API+"/releases/latest", 1<<20)
+	var se *statusError
+	if errors.As(err, &se) && (se.code == http.StatusForbidden || se.code == http.StatusTooManyRequests) {
+		return "", fmt.Errorf("GitHub refused (%s), most likely its rate limit for this network; try again in an hour, or name the release with --version", se.status)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -85,6 +108,29 @@ func (s Source) Latest(ctx context.Context) (string, error) {
 		return "", errors.New("the latest release names no tag")
 	}
 	return r.Tag, nil
+}
+
+// latestFromPage reads the tag from where the release page's /latest
+// redirects, without following it.
+func (s Source) latestFromPage(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.Web+"/latest", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "atlas-cli-update")
+	c := *s.HTTP
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	_ = resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	_, tag, ok := strings.Cut(loc, "/releases/tag/")
+	if resp.StatusCode/100 != 3 || !ok || tag == "" || strings.Contains(tag, "/") {
+		return "", fmt.Errorf("%s/latest: %s, to %q", s.Web, resp.Status, loc)
+	}
+	return tag, nil
 }
 
 // Archive is the release archive for this platform.
