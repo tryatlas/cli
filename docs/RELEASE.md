@@ -22,8 +22,13 @@ runner.
   (`ATLAS_INSTALL_DIR`, `ATLAS_VERSION` and `ATLAS_BASE_URL` override).
 
 ```sh
-curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh | sh
+curl -fsSL https://tryatlas.cc/install.sh | sh
 ```
+
+`tryatlas.cc/install.sh` is a redirect, set in the landing site, to
+`https://github.com/tryatlas/cli/releases/latest/download/install.sh`.
+Publishing a release is what changes the script it serves; the site needs
+no deploy.
 
 ## Steps
 
@@ -41,7 +46,7 @@ curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh |
 5. When the release workflow is green, review the draft release (four
    archives, `checksums.txt`, `install.sh`), then publish it.
 6. On a clean Linux machine and on a Mac (Apple silicon or Intel):
-   `curl -fsSL …/install.sh | sh`, then `atlas-cli --version`.
+   `curl -fsSL https://tryatlas.cc/install.sh | sh`, then `atlas-cli --version`.
 
 ## Acceptance checklists
 
