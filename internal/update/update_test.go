@@ -80,7 +80,7 @@ func latestServer(t *testing.T, webStatus, apiStatus int) Source {
 		}
 		w.WriteHeader(webStatus)
 	})
-	mux.HandleFunc("/releases/tag/", func(w http.ResponseWriter, _ *http.Request) { t.Error("the tag's page must not be fetched") })
+	mux.HandleFunc("/releases/tag/", func(http.ResponseWriter, *http.Request) { t.Error("the tag's page must not be fetched") })
 	mux.HandleFunc("/api/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
 		if apiStatus != http.StatusOK {
 			w.WriteHeader(apiStatus)
