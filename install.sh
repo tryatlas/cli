@@ -1,7 +1,11 @@
 #!/bin/sh
 # Install the atlas-cli binary from a GitHub release, verifying its sha256.
 #
-#   curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh | sh
+#   curl -fsSL https://tryatlas.cc/install.sh | sh
+#
+# tryatlas.cc/install.sh is this file as shipped on the latest GitHub release
+# (github.com/tryatlas/cli/releases/latest/download/install.sh), copied there
+# by each deploy of the landing site.
 #
 # Written for POSIX sh (dash, ash, busybox, bash --posix, zsh in sh mode): no
 # mktemp, install or tar -z, which POSIX does not define. Beyond the POSIX

@@ -22,8 +22,14 @@ runner.
   (`ATLAS_INSTALL_DIR`, `ATLAS_VERSION` and `ATLAS_BASE_URL` override).
 
 ```sh
-curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh | sh
+curl -fsSL https://tryatlas.cc/install.sh | sh
 ```
+
+The landing site (`tryatlas/landing`) serves `tryatlas.cc/install.sh`: its
+build fetches `install.sh` from the latest release
+(`https://github.com/tryatlas/cli/releases/latest/download/install.sh`). After
+publishing a release, deploy the landing site (`npm run deploy:cloudflare`)
+so the URL serves the new script.
 
 ## Steps
 
@@ -39,9 +45,10 @@ curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh |
 3. Run the acceptance checklists below on a real machine.
 4. Tag and push: `git tag -a v1.0.0 -m "Atlas CLI 1.0.0" && git push origin v1.0.0`.
 5. When the release workflow is green, review the draft release (four
-   archives, `checksums.txt`, `install.sh`), then publish it.
+   archives, `checksums.txt`, `install.sh`), then publish it. If `install.sh`
+   changed, deploy the landing site so `tryatlas.cc/install.sh` serves it.
 6. On a clean Linux machine and on a Mac (Apple silicon or Intel):
-   `curl -fsSL …/install.sh | sh`, then `atlas-cli --version`.
+   `curl -fsSL https://tryatlas.cc/install.sh | sh`, then `atlas-cli --version`.
 
 ## Acceptance checklists
 

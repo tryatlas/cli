@@ -39,11 +39,12 @@ in a terminal on a server, or both.
 macOS (Apple silicon, Intel) and Linux (amd64, arm64):
 
 ```sh
-curl -fsSL https://github.com/tryatlas/cli/releases/latest/download/install.sh | sh
+curl -fsSL https://tryatlas.cc/install.sh | sh
 ```
 
-The installer verifies the archive's sha256 and puts `atlas-cli` in `~/.local/bin`
-(`ATLAS_INSTALL_DIR` changes it, `ATLAS_VERSION=v0.4.0` pins it). Later,
+`tryatlas.cc/install.sh` is the `install.sh` from the latest GitHub release,
+served by the Atlas site. The installer verifies the archive's sha256 and puts `atlas-cli` in
+`~/.local/bin` (`ATLAS_INSTALL_DIR` changes it, `ATLAS_VERSION=v0.4.0` pins it). Later,
 `atlas-cli update` does the same in place. From source: `make build` (pure Go, no
 cgo).
 
