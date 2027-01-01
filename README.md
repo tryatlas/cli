@@ -68,6 +68,18 @@ claude               # …or codex, cursor-agent, opencode, copilot: work as usu
 atlas-cli status     # what was captured, what synced, what agents remember
 ```
 
+To use an Atlas server that you or your team run instead of Atlas Cloud:
+
+```sh
+atlas-cli login --server http://localhost:8000
+```
+
+The CLI and the desktop app share one account at a time. To change servers,
+switch accounts in the app, or `atlas-cli logout` and sign in to the other one.
+A Project syncs only to the server it was bound on; signed in to another, it
+waits, and `atlas-cli status` says so. Plain `http` works on a private network
+after a warning (`--allow-http` in scripts).
+
 `atlas-cli init` is a guided flow on a terminal:
 
 | step | asks |
@@ -267,7 +279,7 @@ colour only for status) and prints plain text to pipes and scripts.
 | command | what |
 |---|---|
 | `atlas-cli` | the overview: logo, commands by group |
-| `atlas-cli login` · `logout` · `whoami` | sign in with the device grant; the session file is the only secret kept (mode 0600) |
+| `atlas-cli login` · `logout` · `whoami` | sign in with the device grant, to Atlas Cloud or with `--server <address>` to your own; the session file is the only secret kept (mode 0600) |
 | `atlas-cli org list \| use \| create` | organisations |
 | `atlas-cli init` | bind the folder, hook the agents, choose background sync and memory search; `--workspace` for a folder of repositories |
 | `atlas-cli workspace [add \| remove \| upgrade \| sync \| on \| off]` | a folder of repositories bound once: its Projects, here and in the cloud |

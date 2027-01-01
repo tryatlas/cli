@@ -1720,3 +1720,17 @@ Not verified:
   Code was exercised in a workspace; no Mac run.
 - The desktop app does not read the marker: a member opened on its own in
   the app gets a separate store.
+
+## Self-hosted servers (2027-01-01)
+
+ADR-0019. Built: `login --server`, the server check (`internal/servercheck`),
+both shapes of the session file, accounts whose tokens stay with their server,
+`.atlas/server.json` and parked Projects, a `Server` line in `whoami`, `status`
+and `settings`.
+
+Verified: unit tests, `-race` on auth, sync and run, lint, cross-builds, and
+command tests from sign-in to sync against a stub server, with every override
+pointed at a listener that had to stay empty.
+
+Not verified: a sign-in and a sync against a real self-hosted server, switching
+accounts in the app while `atlas-cli serve` runs, and a Mac.
