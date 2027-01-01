@@ -13,7 +13,7 @@ var statusGroups = []struct {
 	title  string
 	labels []string
 }{
-	{"Account", []string{"Account", "Org"}},
+	{"Account", []string{"Account", "Server", "Org"}},
 	{"Project", []string{"Project", "Binding", "Memory at", "Memory", "Search", "Capture", "Recorder"}},
 	{"Capture and sync", []string{"Sessions", "Commits", "Sync", "Record"}},
 	{"Agents", []string{"Listener", "Agents", "Git hook", "Hooks", "Hook err"}},
@@ -24,6 +24,9 @@ func statusOf(label, value string) tui.State {
 	v := strings.ToLower(value)
 	for _, zero := range []string{"0 failed", "0 pending", "0 need attention"} {
 		v = strings.ReplaceAll(v, " "+zero, "")
+	}
+	if label == "Server" {
+		return tui.Neutral // an address is no state
 	}
 	has := func(words ...string) bool {
 		for _, w := range words {
@@ -36,7 +39,7 @@ func statusOf(label, value string) tui.State {
 	switch {
 	case label == "Hook err" || has("failed", "broken", "refused", "unreadable", "error"):
 		return tui.Bad
-	case has("need attention", "outdated", "spooled", "not installed", "left open", "pending"):
+	case has("need attention", "outdated", "spooled", "not installed", "left open", "pending", "parked"):
 		return tui.Warn
 	case strings.HasPrefix(v, "off") || strings.HasPrefix(v, "paused") || strings.HasPrefix(v, "none") || strings.HasPrefix(v, "not ") || has("not signed in", "not initialised", "sync off"):
 		return tui.Idle

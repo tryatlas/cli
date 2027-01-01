@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tryatlas/cli/internal/capture/store"
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 var t0 = time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
@@ -43,7 +44,7 @@ func cloudStore(t *testing.T) (*store.Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if err := st.BindCloud(ctx, store.Binding{WorkspaceID: st.Root, Root: st.Root, Enabled: true,
+	if err := st.BindCloud(ctx, hosts.Cloud, store.Binding{WorkspaceID: st.Root, Root: st.Root, Enabled: true,
 		OrgID: ptr("org-1"), Slug: ptr("demo"), RemoteWorkspaceID: ptr("ws-1")}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func drain(t *testing.T, st *store.Store, f *fake, tk *tokens) Report {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	rep, err := Drain(context.Background(), NewClient(srv.URL, tk), st, time.Minute, time.Now)
+	rep, err := Drain(context.Background(), NewClient(srv.URL, tk, store.Sender{Orgs: []string{"org-1"}}), st, time.Minute, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

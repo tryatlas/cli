@@ -37,9 +37,9 @@ func (b *Backoff) Reset() { b.cur = 0 }
 // Runner drains one Project's store in the background of atlas-cli run and
 // atlas-cli serve.
 type Runner struct {
-	Client *Client
-	Store  *store.Store
-	Now    func() time.Time
+	Connect Connect
+	Store   *store.Store
+	Now     func() time.Time
 	// OnPass, when set, sees every pass that did something.
 	OnPass func(Report, error)
 
@@ -47,8 +47,8 @@ type Runner struct {
 }
 
 // NewRunner returns a runner; call Run in a goroutine.
-func NewRunner(c *Client, st *store.Store) *Runner {
-	return &Runner{Client: c, Store: st, Now: time.Now, force: make(chan struct{}, 1)}
+func NewRunner(c Connect, st *store.Store) *Runner {
+	return &Runner{Connect: c, Store: st, Now: time.Now, force: make(chan struct{}, 1)}
 }
 
 // Force asks for a drain now, ignoring the backoff (a human action).
@@ -79,7 +79,7 @@ func (r *Runner) Run(ctx context.Context) {
 		if !forced && r.Now().Before(next) {
 			return
 		}
-		rep, err := Drain(ctx, r.Client, r.Store, Budget, r.Now)
+		rep, err := Drain(ctx, r.Connect(ctx), r.Store, Budget, r.Now)
 		switch {
 		case err != nil, rep.Outcome == Offline, rep.Outcome == RateLimited, rep.Outcome == SignedOut:
 			next = r.Now().Add(bo.Next(rep.RetryAfter))

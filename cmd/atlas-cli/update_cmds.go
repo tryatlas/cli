@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tryatlas/cli/internal/clistate"
 	"github.com/tryatlas/cli/internal/listener"
 	"github.com/tryatlas/cli/internal/project"
 	"github.com/tryatlas/cli/internal/tui"
@@ -88,36 +89,67 @@ func applyUpdate(ctx context.Context, step func(label, value string), want strin
 		return "", fmt.Errorf("%w (reinstall with the installer, or run atlas-cli update with write access to %s)", err, exe)
 	}
 	step("Replaced", exe)
-	if note := restartListener(ctx); note != "" {
+	here, note := restartListener(ctx)
+	if note != "" {
 		step("Listener", note)
+	}
+	n, down := restartOthers(here)
+	if n > 0 {
+		step("Listener", plural(n, "other Project's listener", "other Projects' listeners")+" restarted too")
+	}
+	for _, root := range down {
+		step("Listener", "did not start again in "+root+"; run atlas-cli sync on there")
 	}
 	return fmt.Sprintf("Updated atlas-cli %s → %s.", version, tag), nil
 }
 
 // restartListener puts this Project's background listener on the new
 // binary; a foreground one is left to its owner.
-func restartListener(ctx context.Context) string {
+// It answers the Project's root and what it did.
+func restartListener(ctx context.Context) (root, note string) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	p, err := project.Discover(ctx, cwd)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	rf := listener.ReadRunFile(p.Root)
 	if rf == nil {
-		return ""
+		return p.Root, ""
 	}
 	if !rf.Daemon {
-		return "a foreground atlas-cli serve still runs the old version; restart it"
+		return p.Root, "a foreground atlas-cli serve still runs the old version; restart it"
 	}
 	if _, err := haltListener(p.Root); err != nil {
-		return "could not stop the old listener: " + err.Error()
+		return p.Root, "could not stop the old listener: " + err.Error()
 	}
 	pid, _, err := launchListener(p.Root, 0)
 	if err != nil {
-		return "restart failed: " + err.Error()
+		return p.Root, "restart failed: " + err.Error()
 	}
-	return fmt.Sprintf("restarted on the new version (pid %d)", pid)
+	return p.Root, fmt.Sprintf("restarted on the new version (pid %d)", pid)
+}
+
+// restartOthers puts the background listeners of every other Project on the
+// new binary too: an old one does not know which server a Project syncs to
+// (ADR-0019). One that will not stop is left as it was; down names the
+// Projects whose listener stopped and did not start again.
+func restartOthers(here string) (n int, down []string) {
+	for _, root := range clistate.Roots() {
+		rf := listener.ReadRunFile(root)
+		if root == here || rf == nil || !rf.Daemon || !alive(rf.PID) {
+			continue
+		}
+		if _, err := haltListener(root); err != nil {
+			continue
+		}
+		if _, _, err := launchListener(root, 0); err != nil {
+			down = append(down, root)
+			continue
+		}
+		n++
+	}
+	return n, down
 }

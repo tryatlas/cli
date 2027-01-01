@@ -46,6 +46,8 @@ Test oracle (`tests.rs:405-425`):
 - `ATLAS_AUTH_URL="   "` with build override `https://staging.example/api/auth` → the build override
 - nothing set → `https://auth.tryatlas.cc/api/auth`
 
+> Since ADR-0019 a self-hosted session names its server; the ladder above is Atlas Cloud's.
+
 **There is deliberately no on-disk override** for the auth host (`config.rs:8-13`): a
 file that redirects sign-in is a phishing foothold. A Go CLI should copy this: env var
 and build-time only.

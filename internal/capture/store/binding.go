@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tryatlas/cli/internal/hosts"
 	"github.com/tryatlas/cli/internal/timefmt"
 )
 
@@ -55,8 +56,20 @@ func (s *Store) Binding(ctx context.Context) (*Binding, error) {
 }
 
 // PutBinding writes the row, keeping created_at when it exists. The caller
-// must hold the writer lock.
+// must hold the writer lock. A Project that leaves the cloud records where its
+// rows went, so that binding it elsewhere later sends them all.
 func (s *Store) PutBinding(ctx context.Context, b Binding, now time.Time) error {
+	if b.Mode == ModeLocal {
+		prev, err := s.Binding(ctx)
+		if err != nil {
+			return err
+		}
+		if rec, rerr := RecordedServer(s.Root); rerr == nil && rec == nil && prev != nil && prev.RemoteWorkspaceID != nil {
+			if err := recordServer(s.Root, ProjectServer{WorkspaceID: *prev.RemoteWorkspaceID}); err != nil {
+				return err
+			}
+		}
+	}
 	if b.DrainState == "" {
 		b.DrainState = DrainOK
 	}
@@ -93,13 +106,32 @@ func (s *Store) SetEnabled(ctx context.Context, enabled bool, now time.Time) err
 // syncTables are the rows that drain to the ingest server.
 var syncTables = []string{"agent_session", "agent_message", "tool_call", "checkpoint"}
 
-// BindCloud writes a cloud binding in one transaction. Moving from local to
-// cloud promotes every local row to pending; moving to a different cloud
-// Project requeues every row (the desktop's promote_to_cloud and
-// switch_cloud_project).
-func (s *Store) BindCloud(ctx context.Context, b Binding, now time.Time) error {
+// BindCloud binds to a Project on srv. Moving from local to cloud promotes
+// every local row to pending; a destination that is not where the rows last
+// went has none of them, so every row is queued again, also when the Project
+// was local in between (the desktop's bind_to_server).
+//
+// The record of the server is written first, and the binding with its rows in
+// one transaction after it. A crash between the two leaves them disagreeing,
+// and nothing is sent until the Project is bound again.
+func (s *Store) BindCloud(ctx context.Context, srv hosts.Server, b Binding, now time.Time) error {
+	if b.RemoteWorkspaceID == nil || *b.RemoteWorkspaceID == "" {
+		return errors.New("a cloud binding needs the Project's id")
+	}
 	prev, err := s.Binding(ctx)
 	if err != nil {
+		return err
+	}
+	target := ProjectServer{WorkspaceID: *b.RemoteWorkspaceID}
+	if srv.SelfHosted() {
+		target.URL = &srv.URL
+	}
+	was := previousServer(s.Root, prev)
+	// The binding is asked too: after a crash between the two writes the
+	// record already names the new destination and the rows do not.
+	switched := (was != nil && (was.home() != srv.URL || was.WorkspaceID != target.WorkspaceID)) ||
+		(prev != nil && prev.RemoteWorkspaceID != nil && *prev.RemoteWorkspaceID != target.WorkspaceID)
+	if err := recordServer(s.Root, target); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -126,7 +158,6 @@ func (s *Store) BindCloud(ctx context.Context, b Binding, now time.Time) error {
 		b.Enabled, ts, ts, b.ImportApproved, b.DrainState, b.RemoteWorkspaceID); err != nil {
 		return err
 	}
-	switched := prev != nil && prev.Mode == ModeCloud && !samePtr(prev.RemoteWorkspaceID, b.RemoteWorkspaceID)
 	for _, t := range syncTables {
 		q := `UPDATE ` + t + ` SET sync_state = 'pending' WHERE sync_state = 'local'` //nolint:gosec // G202: t is from the fixed syncTables list
 		if switched {
@@ -137,11 +168,4 @@ func (s *Store) BindCloud(ctx context.Context, b Binding, now time.Time) error {
 		}
 	}
 	return tx.Commit()
-}
-
-func samePtr(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
 }

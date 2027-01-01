@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 // The oracle is sqlite_master of a sessions.db written by the desktop app
@@ -246,7 +248,7 @@ func TestBindCloudPromotesAndRequeues(t *testing.T) {
 		return out
 	}
 	org, ws1, ws2 := "org_1", "ws_1", "ws_2"
-	if err := s.BindCloud(ctx, Binding{WorkspaceID: "/w", Root: "/w", OrgID: &org, RemoteWorkspaceID: &ws1, Enabled: true}, now); err != nil {
+	if err := s.BindCloud(ctx, hosts.Cloud, Binding{WorkspaceID: "/w", Root: "/w", OrgID: &org, RemoteWorkspaceID: &ws1, Enabled: true}, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := states(); !reflect.DeepEqual(got, []string{"pending:3", "sent:3", "failed:3"}) {
@@ -256,7 +258,7 @@ func TestBindCloudPromotesAndRequeues(t *testing.T) {
 	if b.Mode != ModeCloud || b.ImportApproved || b.CreatedAt != "2026-10-10T12:00:00+00:00" {
 		t.Fatalf("%+v", b)
 	}
-	if err := s.BindCloud(ctx, Binding{WorkspaceID: "/w", Root: "/w", OrgID: &org, RemoteWorkspaceID: &ws2, Enabled: true}, now); err != nil {
+	if err := s.BindCloud(ctx, hosts.Cloud, Binding{WorkspaceID: "/w", Root: "/w", OrgID: &org, RemoteWorkspaceID: &ws2, Enabled: true}, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := states(); !reflect.DeepEqual(got, []string{"pending:0", "pending:0", "pending:0"}) {

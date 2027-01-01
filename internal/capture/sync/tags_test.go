@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tryatlas/cli/internal/capture/store"
+	"github.com/tryatlas/cli/internal/hosts"
 	"github.com/tryatlas/cli/internal/project"
 )
 
@@ -50,7 +51,7 @@ func TestASessionGoesOutWithItsTags(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = st.Close() })
-		if err := st.BindCloud(ctx, store.Binding{WorkspaceID: dir, Root: dir, Enabled: true, OrgID: ptr("org-1"), RemoteWorkspaceID: ptr(id)}, t0); err != nil {
+		if err := st.BindCloud(ctx, hosts.Cloud, store.Binding{WorkspaceID: dir, Root: dir, Enabled: true, OrgID: ptr("org-1"), RemoteWorkspaceID: ptr(id)}, t0); err != nil {
 			t.Fatal(err)
 		}
 		return st

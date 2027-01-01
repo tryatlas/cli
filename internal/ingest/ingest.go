@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 const timeout = 30 * time.Second
@@ -32,7 +34,7 @@ type Client struct {
 
 // New returns a client with a 30 s timeout.
 func New(base string, tokens Tokens) *Client {
-	return &Client{Base: base, Tokens: tokens, HTTP: &http.Client{Timeout: timeout}}
+	return &Client{Base: base, Tokens: tokens, HTTP: &http.Client{Timeout: timeout, CheckRedirect: hosts.SameOrigin}}
 }
 
 // Error is a non-2xx answer. Body codes come from {"error":{"code","message"}}.

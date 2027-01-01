@@ -111,8 +111,10 @@ func newWhoamiCmd() *cobra.Command {
 }
 
 func newLoginCmd() *cobra.Command {
-	c := withRun(leaf("login", "Sign in with the Atlas device grant (same server as the desktop app)", cobra.NoArgs), runLogin)
+	c := withRun(leaf("login", "Sign in to Atlas Cloud, or to a local server with --server (the same account as the desktop app)", cobra.NoArgs), runLogin)
 	c.Flags().Bool("no-browser", false, "print the verification URL and code instead of opening a browser")
+	c.Flags().String("server", "", "sign in to the Atlas server you or your team run at this address, such as http://localhost:8000")
+	c.Flags().Bool("allow-http", false, "sign in over an unencrypted connection on a private network without asking")
 	return c
 }
 
@@ -134,7 +136,7 @@ func newInitCmd() *cobra.Command {
 	c.Flags().String("slug", "", "handle for a new Project (default: the folder name)")
 	c.Flags().String("name", "", "name for a new Project (default: the folder name)")
 	c.Flags().String("visibility", "org", "who sees a new Project: org or restricted")
-	c.Flags().Bool("local", false, "bind locally only; nothing is synced")
+	c.Flags().Bool("local", false, "bind locally only; nothing is synced (for a server you run, atlas-cli login --server)")
 	c.Flags().Bool("yes", false, "do not prompt for confirmation")
 	c.Flags().StringSlice("agents", nil, "hook these agents (comma-separated ids, atlas-cli agents list); skips the agent step")
 	c.Flags().Bool("all-agents", false, "hook every agent detected on this machine; skips the agent step")

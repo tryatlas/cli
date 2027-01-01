@@ -122,6 +122,7 @@ func (b *settingsBackend) account() settings.Section {
 	}
 	sec.Items = []settings.Item{
 		{Label: "Signed in as", Value: who, Detail: "atlas-cli logout signs out and deletes the local session file."},
+		{Label: "Server", Value: serverLine(s.Server), Detail: "One account at a time, shared with the Atlas app. Switch accounts in the app, or log out and atlas-cli login [--server <address>]."},
 		{Label: "Active organisation", Value: org, Detail: "atlas-cli org use <id> changes it; atlas-cli org list shows them."},
 		{Label: "Organisations", Value: fmt.Sprint(n)},
 		{Label: "Session file", Value: a.Store.Path(), Detail: "The only secret Atlas keeps on disk (mode 0600)."},
@@ -150,7 +151,7 @@ func (b *settingsBackend) projectSection(ctx context.Context, p *project.Project
 			sess, _ = a.Session()
 		}
 		if bind != nil {
-			sec.Items = append(sec.Items, settings.Item{Label: "Bound to", Value: describeBinding(bind, sess),
+			sec.Items = append(sec.Items, settings.Item{Label: "Bound to", Value: describeBinding(p.Root, bind, sess),
 				Detail: "atlas-cli init binds the folder again (another organisation or Project)."})
 		}
 		switch {

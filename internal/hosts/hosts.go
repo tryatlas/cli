@@ -1,6 +1,8 @@
 // Package hosts resolves the Atlas service base URLs (SPEC §3.2,
-// evidence-auth.md §1). There is deliberately no on-disk override: a file that
-// redirects sign-in is a phishing foothold.
+// evidence-auth.md §1). A self-hosted server's all come from its one address
+// (Server). No file changes where the next sign-in goes, which would be a
+// phishing foothold: an address is stored only inside the credential a person's
+// own sign-in there made (ADR-0019).
 package hosts
 
 import (
@@ -11,10 +13,11 @@ import (
 // Build-time overrides, set with -ldflags "-X github.com/tryatlas/cli/internal/hosts.buildAuth=…"
 // (the desktop's option_env! rung, used for staging builds).
 var (
-	buildAuth   string
-	buildIngest string
-	buildChat   string
-	buildWeb    string
+	buildAuth    string
+	buildIngest  string
+	buildChat    string
+	buildWeb     string
+	buildGateway string
 )
 
 // Defaults for the shipped app.
@@ -38,8 +41,8 @@ func Chat() string { return resolve("ATLAS_CHAT_URL", buildChat, DefaultChat) }
 // Web is the web app (links only).
 func Web() string { return resolve("ATLAS_WEB_URL", buildWeb, DefaultWeb) }
 
-// Gateway is the AI gateway; the desktop has no override for it.
-func Gateway() string { return DefaultGateway }
+// Gateway is the AI gateway.
+func Gateway() string { return resolve("ATLAS_GATEWAY_URL", buildGateway, DefaultGateway) }
 
 // resolve walks env → build-time → default. A blank or whitespace value falls
 // through. The desktop does this only for auth and ingest; the CLI does it for

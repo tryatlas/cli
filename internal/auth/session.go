@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 // Identifier is the desktop's bundle identifier. Its config directory holds the
@@ -70,17 +74,31 @@ type Pin struct {
 
 // Session is atlas-session.json. Fields a newer desktop writes are kept
 // across a rewrite.
+//
+// Two shapes on disk (the client contract, A5). An Atlas Cloud session has a
+// "sessionToken". A self-hosted one has a "server" block holding its token and
+// no "sessionToken", so a CLI or an app from before self-hosting reads the
+// file as signed out instead of sending that token to Atlas Cloud.
 type Session struct {
+	// Server issued SessionToken, and is the only one it may be sent to.
+	Server       hosts.Server
 	SessionToken string
 	SavedAt      string
 	Identity     *Identity
 	PinnedOrg    *Pin
 
-	extra map[string]json.RawMessage
+	extra         map[string]json.RawMessage
+	serverExtra   map[string]json.RawMessage
+	featuresExtra map[string]json.RawMessage // features that are neither yes nor no
 }
 
-func freshSession(token, savedAt string) *Session {
-	return &Session{SessionToken: token, SavedAt: savedAt}
+func freshSession(srv hosts.Server, token, savedAt string) *Session {
+	return &Session{Server: srv, SessionToken: token, SavedAt: savedAt}
+}
+
+// sameCredential reports one token at one server.
+func (s *Session) sameCredential(o *Session) bool {
+	return s.SessionToken == o.SessionToken && s.Server.Same(o.Server)
 }
 
 // ActiveOrgID resolves the active organisation: identity.activeOrgId when it
@@ -101,6 +119,19 @@ func (s *Session) ActiveOrgID() string {
 		return orgs[0].ID
 	}
 	return ""
+}
+
+// OrgIDs are the organisations the account is in, by the stored identity; nil
+// when they are not known.
+func (s *Session) OrgIDs() []string {
+	if s.Identity == nil || s.Identity.Orgs == nil {
+		return nil
+	}
+	ids := []string{}
+	for _, o := range *s.Identity.Orgs {
+		ids = append(ids, o.ID)
+	}
+	return ids
 }
 
 // ── JSON ─────────────────────────────────────────────────────────────────────
@@ -243,12 +274,28 @@ func (p *Pin) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-var sessionKeys = []string{"sessionToken", "savedAt", "identity", "pinnedOrg"}
+var (
+	sessionKeys = []string{"sessionToken", "server", "savedAt", "identity", "pinnedOrg"}
+	serverKeys  = []string{"url", "token", "features"}
+)
 
 // MarshalJSON writes the desktop's field order.
 func (s Session) MarshalJSON() ([]byte, error) {
+	credential := field{"sessionToken", s.SessionToken}
+	if s.Server.SelfHosted() {
+		features := maps.Clone(s.featuresExtra)
+		if features == nil {
+			features = map[string]json.RawMessage{}
+		}
+		for name, on := range s.Server.Features { // what the server has since said of a feature wins
+			features[name] = json.RawMessage(strconv.FormatBool(on))
+		}
+		credential = field{"server", object{fields: []field{
+			{"url", s.Server.URL}, {"token", s.SessionToken}, {"features", object{extra: features}},
+		}, extra: s.serverExtra}}
+	}
 	return object{fields: []field{
-		{"sessionToken", s.SessionToken}, {"savedAt", s.SavedAt},
+		credential, {"savedAt", s.SavedAt},
 		{"identity", s.Identity}, {"pinnedOrg", s.PinnedOrg},
 	}, extra: s.extra}.MarshalJSON()
 }
@@ -256,24 +303,68 @@ func (s Session) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON reads the desktop's shape, keeping unknown fields.
 func (s *Session) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		SessionToken *string   `json:"sessionToken"`
-		SavedAt      *string   `json:"savedAt"`
-		Identity     *Identity `json:"identity"`
-		PinnedOrg    *Pin      `json:"pinnedOrg"`
+		SessionToken *string         `json:"sessionToken"`
+		Server       json.RawMessage `json:"server"`
+		SavedAt      *string         `json:"savedAt"`
+		Identity     *Identity       `json:"identity"`
+		PinnedOrg    *Pin            `json:"pinnedOrg"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	if raw.SessionToken == nil || raw.SavedAt == nil {
-		return errors.New("session file: sessionToken and savedAt are required")
+	if raw.SavedAt == nil {
+		return errors.New("session file: savedAt is required")
 	}
-	extra, err := extras(b, sessionKeys)
-	if err != nil {
+	out := Session{SavedAt: *raw.SavedAt, Identity: raw.Identity, PinnedOrg: raw.PinnedOrg}
+	hosted := len(raw.Server) > 0 && string(raw.Server) != "null"
+	switch {
+	case hosted && raw.SessionToken == nil:
+		if err := out.readServer(raw.Server); err != nil {
+			return err
+		}
+	case !hosted && raw.SessionToken != nil:
+		out.SessionToken = *raw.SessionToken
+	default: // both, or neither: there is no telling whose token this is
+		return errors.New("session file: it does not say which server it is for")
+	}
+	var err error
+	if out.extra, err = extras(b, sessionKeys); err != nil {
 		return err
 	}
-	*s = Session{SessionToken: *raw.SessionToken, SavedAt: *raw.SavedAt,
-		Identity: raw.Identity, PinnedOrg: raw.PinnedOrg, extra: extra}
+	*s = out
 	return nil
+}
+
+// readServer reads the "server" block. An address nobody could have signed in
+// at is damage, and the token beside it goes nowhere.
+func (s *Session) readServer(b []byte) error {
+	var raw struct {
+		URL      string                     `json:"url"`
+		Token    string                     `json:"token"`
+		Features map[string]json.RawMessage `json:"features"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if !hosts.IsUsableOrigin(raw.URL) {
+		return errors.New("session file: it names an unusable server")
+	}
+	s.SessionToken = raw.Token
+	s.Server = hosts.Server{URL: raw.URL, Features: map[string]bool{}}
+	for name, v := range raw.Features {
+		switch string(v) {
+		case "true", "false":
+			s.Server.Features[name] = string(v) == "true"
+		default:
+			if s.featuresExtra == nil {
+				s.featuresExtra = map[string]json.RawMessage{}
+			}
+			s.featuresExtra[name] = v
+		}
+	}
+	var err error
+	s.serverExtra, err = extras(b, serverKeys)
+	return err
 }
 
 // extras returns the object's members not in known.

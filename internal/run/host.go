@@ -14,7 +14,6 @@ import (
 	"github.com/tryatlas/cli/internal/capture/record"
 	"github.com/tryatlas/cli/internal/capture/store"
 	capsync "github.com/tryatlas/cli/internal/capture/sync"
-	"github.com/tryatlas/cli/internal/ingest"
 	"github.com/tryatlas/cli/internal/listener"
 )
 
@@ -24,8 +23,7 @@ var ErrLocked = errors.New("another Atlas window is recording this Project; clos
 // HostOptions configure a host.
 type HostOptions struct {
 	Version string
-	Ingest  string        // ingest base URL
-	Tokens  ingest.Tokens // the signed-in user's JWTs
+	Connect capsync.Connect // the signed-in account's drain client
 	Daemon  bool
 	// CaptureOptional runs without capture (memory only) when the writer
 	// lock is held elsewhere, instead of failing.
@@ -88,7 +86,7 @@ func StartHost(root string, opt HostOptions) (*Host, error) {
 		if st != nil {
 			h.Store = st
 			h.Recorder = record.New(st, root)
-			h.Sync = capsync.NewRunner(capsync.NewClient(opt.Ingest, opt.Tokens), st)
+			h.Sync = capsync.NewRunner(opt.Connect, st)
 		}
 	}
 	lo := listener.Options{Daemon: opt.Daemon}
@@ -139,7 +137,7 @@ func (h *Host) Close() (gitlink.Result, error) {
 		if err == nil {
 			err = lerr
 		}
-		_, _ = capsync.Drain(context.Background(), h.Sync.Client, h.Store, capsync.Budget, time.Now)
+		_, _ = capsync.Drain(context.Background(), h.Sync.Connect(context.Background()), h.Store, capsync.Budget, time.Now)
 	}
 	h.release()
 	return res, err

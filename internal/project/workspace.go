@@ -310,16 +310,18 @@ func follow(ctx context.Context, dir, rel string, b *store.Binding) (string, str
 	switch {
 	case wb == nil:
 		return "", ws + " is not bound"
-	case !SameOrg(b, wb):
+	case !SameOrg(dir, b, ws, wb):
 		return "", ws + " belongs to another organisation"
 	}
 	return ws, ""
 }
 
-// SameOrg reports whether two bindings may share a workspace: a local
-// binding is in no organisation, so it goes with any.
-func SameOrg(a, b *store.Binding) bool {
-	return a.OrgID == nil || b.OrgID == nil || *a.OrgID == *b.OrgID
+// SameOrg reports whether the Projects at aDir and bDir, bound as a and b, may
+// share a workspace: a local binding is in no organisation, so it goes with
+// any. An organisation is one server's: the same id on another server is
+// another organisation (ADR-0019).
+func SameOrg(aDir string, a *store.Binding, bDir string, b *store.Binding) bool {
+	return a.OrgID == nil || b.OrgID == nil || (*a.OrgID == *b.OrgID && store.SameHome(aDir, bDir))
 }
 
 // EnclosingWorkspace is the bound workspace folder that takes dir as a

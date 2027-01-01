@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -14,6 +15,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tryatlas/cli/internal/auth"
+	"github.com/tryatlas/cli/internal/hosts"
+	"github.com/tryatlas/cli/internal/servercheck"
 	"github.com/tryatlas/cli/internal/tui"
 )
 
@@ -21,24 +24,89 @@ import (
 var newAuth = auth.New
 
 func runLogin(cmd *cobra.Command, _ []string) error {
+	srv := hosts.Cloud
+	if cmd.Flags().Changed("server") {
+		address, _ := cmd.Flags().GetString("server")
+		plain, _ := cmd.Flags().GetBool("allow-http")
+		var err error
+		if srv, err = pickServer(cmd, address, plain); err != nil {
+			return err
+		}
+	}
+	return signIn(cmd, srv)
+}
+
+// pickServer takes a typed address to a server a person may sign in at. What
+// they have to know first (it is somewhere else, the connection is not
+// encrypted) is asked on a terminal, and without one an error that says how to
+// go on.
+func pickServer(cmd *cobra.Command, address string, allowHTTP bool) (hosts.Server, error) {
+	errOut := cmd.ErrOrStderr()
+	for range 3 { // a server may send the person on, not around in circles
+		var ans servercheck.Answer
+		_ = tui.Work(io.Discard, "Looking for an Atlas server", func(tui.StepFunc) (string, error) {
+			ans = servercheck.Probe(cmd.Context(), address)
+			return "", nil
+		})
+		switch ans.Kind {
+		case servercheck.Ready:
+			return ans.Server, nil
+		case servercheck.Unencrypted:
+			if allowHTTP {
+				return ans.Server, nil
+			}
+			if !interactive() {
+				return hosts.Server{}, fmt.Errorf("%s Pass --allow-http to go on", ans.Message)
+			}
+			fmt.Fprintln(errOut, "Warning:", ans.Message)
+			if err := confirm(cmd, false, "Sign in to "+ans.Server.URL+" over this connection?"); errors.Is(err, tui.ErrCancelled) {
+				return hosts.Server{}, errors.New("sign-in cancelled; nothing was saved")
+			} else if err != nil {
+				return hosts.Server{}, err
+			}
+			return ans.Server, nil
+		case servercheck.Elsewhere:
+			if !interactive() {
+				return hosts.Server{}, fmt.Errorf("%s; to sign in there, pass --server %s", ans.Message, ans.Server.URL)
+			}
+			fmt.Fprintf(errOut, "Note: %s.\n", ans.Message)
+			if err := confirm(cmd, false, "Sign in at "+ans.Server.URL+" instead?"); err != nil {
+				return hosts.Server{}, err
+			}
+			address = ans.Server.URL
+		default:
+			return hosts.Server{}, errors.New(ans.Message)
+		}
+	}
+	return hosts.Server{}, errors.New("this server keeps naming another address; check its APP_URL")
+}
+
+// signIn runs the device grant at srv and prints who signed in.
+func signIn(cmd *cobra.Command, srv hosts.Server) error {
 	a, err := newAuth()
 	if err != nil {
+		return err
+	}
+	if err := a.MayLogin(srv); err != nil { // before anything is asked of anyone
 		return err
 	}
 	noBrowser, _ := cmd.Flags().GetBool("no-browser")
 	out := cmd.OutOrStdout()
 	if interactive() {
 		var s *auth.Session
+		if srv.SelfHosted() {
+			fmt.Fprintf(out, "Signing in to %s\n", srv.URL)
+		}
 		err := tui.DeviceLogin(func(prompt func(tui.DevicePrompt)) (string, error) {
 			var err error
-			s, err = a.Login(cmd.Context(), func(p auth.Prompt) {
-				opened := !noBrowser && canOpenBrowser() && openBrowser(p.VerificationURI) == nil
+			s, err = a.Login(cmd.Context(), srv, func(p auth.Prompt) {
+				opened := !noBrowser && canOpenBrowser() && mayOpen(srv, p.VerificationURI) && openBrowser(p.VerificationURI) == nil
 				prompt(tui.DevicePrompt{URL: p.VerificationURI, Code: p.UserCode, Expires: p.ExpiresAt, Opened: opened})
 			})
 			if err != nil {
 				return "", err
 			}
-			if s.Identity != nil {
+			if s != nil && s.Identity != nil {
 				return fmt.Sprintf("%s <%s>", s.Identity.Name, s.Identity.Email), nil
 			}
 			return "you", nil
@@ -50,9 +118,13 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 		printIdentity(out, s, a.Store.Path())
 		return nil
 	}
-	s, err := a.Login(cmd.Context(), func(p auth.Prompt) {
-		fmt.Fprintf(out, "To sign in, open %s and enter the code:\n\n    %s\n\n", p.VerificationURI, p.UserCode)
-		if !noBrowser && canOpenBrowser() {
+	s, err := a.Login(cmd.Context(), srv, func(p auth.Prompt) {
+		where := ""
+		if srv.SelfHosted() {
+			where = " to " + srv.Label()
+		}
+		fmt.Fprintf(out, "To sign in%s, open %s and enter the code:\n\n    %s\n\n", where, p.VerificationURI, p.UserCode)
+		if !noBrowser && canOpenBrowser() && mayOpen(srv, p.VerificationURI) {
 			if openBrowser(p.VerificationURI) == nil {
 				fmt.Fprintln(out, "(opened your browser)")
 			}
@@ -65,6 +137,14 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintln(out)
 	printIdentity(out, s, a.Store.Path())
 	return nil
+}
+
+// serverLine is a server in full: its address is always shown whole.
+func serverLine(s hosts.Server) string {
+	if s.SelfHosted() {
+		return s.URL
+	}
+	return s.Label()
 }
 
 func runLogout(cmd *cobra.Command, _ []string) error {
@@ -82,7 +162,7 @@ func runLogout(cmd *cobra.Command, _ []string) error {
 		case confirmed:
 			return "Signed out.", nil
 		}
-		return "Signed out on this machine. Atlas did not confirm the server session ended; it expires on its own.", nil
+		return "Signed out on this machine. The server did not confirm the session ended; it expires on its own.", nil
 	})
 }
 
@@ -183,9 +263,10 @@ func runOrgCreate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot make a handle from %q; pass --slug", name)
 	}
 	ctx := cmd.Context()
+	c := a.For(s.Server)
 	return tui.Work(cmd.OutOrStdout(), "Creating "+name, func(step tui.StepFunc) (string, error) {
 		step("checking the handle " + slug)
-		free, err := a.Client.CheckSlug(ctx, s.SessionToken, slug)
+		free, err := c.CheckSlug(ctx, s.SessionToken, slug)
 		if err != nil {
 			return "", err
 		}
@@ -193,7 +274,7 @@ func runOrgCreate(cmd *cobra.Command, args []string) error {
 			return "", fmt.Errorf("the handle %q is taken; pass another with --slug", slug)
 		}
 		step("creating the organisation")
-		created, err := a.Client.CreateOrg(ctx, s.SessionToken, name, slug)
+		created, err := c.CreateOrg(ctx, s.SessionToken, name, slug)
 		if err != nil {
 			var f *auth.Failure
 			if errors.As(err, &f) && f.Kind == auth.Denied {
@@ -229,6 +310,7 @@ func printIdentity(w io.Writer, s *auth.Session, path string) {
 		} else {
 			tui.Field(w, "Profile", "not fetched yet (atlas-cli whoami --refresh)")
 		}
+		tui.Field(w, "Server", serverLine(s.Server))
 		printOrgs(w, s)
 		tui.Section(w, "On this machine")
 		tui.Field(w, "Session file", tui.Default.Faint.Render(path))
@@ -239,6 +321,7 @@ func printIdentity(w io.Writer, s *auth.Session, path string) {
 	} else {
 		fmt.Fprintln(w, "Signed in (profile not fetched yet; run atlas-cli whoami --refresh)")
 	}
+	fmt.Fprintf(w, "Server: %s\n", serverLine(s.Server))
 	printOrgs(w, s)
 	fmt.Fprintf(w, "Session file: %s\n", path)
 }
@@ -308,6 +391,21 @@ func canOpenBrowser() bool {
 		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 	}
 	return false
+}
+
+// mayOpen reports whether the approval page a server named is opened unasked:
+// a web page, and for a self-hosted server one of its own. Any other is only
+// printed.
+func mayOpen(srv hosts.Server, page string) bool {
+	u, err := url.Parse(page)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if !srv.SelfHosted() {
+		return true
+	}
+	at, err := hosts.ParseAddress(page)
+	return err == nil && at == srv.URL
 }
 
 // openBrowser opens the plain verification URL, never the one carrying the code.
