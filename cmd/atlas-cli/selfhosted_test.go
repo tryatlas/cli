@@ -254,3 +254,22 @@ func TestLoginAsksNoCodeOfAServerThatIsNotReady(t *testing.T) {
 		t.Errorf("init: %d %s", code, e)
 	}
 }
+
+func TestOnlyTheServersOwnPageIsOpenedUnasked(t *testing.T) {
+	home := hosts.Server{URL: "http://localhost:8000"}
+	for page, want := range map[string]bool{
+		"http://localhost:8000/device":       true,
+		"http://localhost:9000/device":       false,
+		"https://evil.example/device":        false,
+		"http://localhost:8000@evil.example": false,
+		"file:///etc/passwd":                 false,
+		"javascript:alert(1)":                false,
+	} {
+		if got := mayOpen(home, page); got != want {
+			t.Errorf("%s: %v", page, got)
+		}
+	}
+	if !mayOpen(hosts.Cloud, "https://app.tryatlas.cc/device") || mayOpen(hosts.Cloud, "file:///etc/passwd") {
+		t.Error("Atlas Cloud's page opens, and nothing that is not a web page")
+	}
+}

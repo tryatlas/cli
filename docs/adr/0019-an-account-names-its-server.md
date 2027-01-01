@@ -56,4 +56,5 @@ things that the CLI could send to the wrong place.
   `capture sync` and the listener ask for them; a hook does not.
 - An older CLI ignores `server.json`. One that is signed in to Atlas Cloud can
   still send a self-hosted Project there, where the server refuses an
-  organisation it does not know. Update the CLI on every machine.
+  organisation it does not know. `atlas-cli update` restarts every listener on
+  the new binary for that reason.

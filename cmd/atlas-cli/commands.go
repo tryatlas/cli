@@ -136,7 +136,7 @@ func newInitCmd() *cobra.Command {
 	c.Flags().String("slug", "", "handle for a new Project (default: the folder name)")
 	c.Flags().String("name", "", "name for a new Project (default: the folder name)")
 	c.Flags().String("visibility", "org", "who sees a new Project: org or restricted")
-	c.Flags().Bool("local", false, "bind locally only; nothing is synced")
+	c.Flags().Bool("local", false, "bind locally only; nothing is synced (for a server you run, atlas-cli login --server)")
 	c.Flags().Bool("yes", false, "do not prompt for confirmation")
 	c.Flags().StringSlice("agents", nil, "hook these agents (comma-separated ids, atlas-cli agents list); skips the agent step")
 	c.Flags().Bool("all-agents", false, "hook every agent detected on this machine; skips the agent step")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -97,7 +98,7 @@ func signIn(cmd *cobra.Command, srv hosts.Server) error {
 		err := tui.DeviceLogin(func(prompt func(tui.DevicePrompt)) (string, error) {
 			var err error
 			s, err = a.Login(cmd.Context(), srv, func(p auth.Prompt) {
-				opened := !noBrowser && canOpenBrowser() && openBrowser(p.VerificationURI) == nil
+				opened := !noBrowser && canOpenBrowser() && mayOpen(srv, p.VerificationURI) && openBrowser(p.VerificationURI) == nil
 				prompt(tui.DevicePrompt{URL: p.VerificationURI, Code: p.UserCode, Expires: p.ExpiresAt, Opened: opened})
 			})
 			if err != nil {
@@ -116,8 +117,12 @@ func signIn(cmd *cobra.Command, srv hosts.Server) error {
 		return nil
 	}
 	s, err := a.Login(cmd.Context(), srv, func(p auth.Prompt) {
-		fmt.Fprintf(out, "To sign in to %s, open %s and enter the code:\n\n    %s\n\n", srv.Label(), p.VerificationURI, p.UserCode)
-		if !noBrowser && canOpenBrowser() {
+		where := ""
+		if srv.SelfHosted() {
+			where = " to " + srv.Label()
+		}
+		fmt.Fprintf(out, "To sign in%s, open %s and enter the code:\n\n    %s\n\n", where, p.VerificationURI, p.UserCode)
+		if !noBrowser && canOpenBrowser() && mayOpen(srv, p.VerificationURI) {
 			if openBrowser(p.VerificationURI) == nil {
 				fmt.Fprintln(out, "(opened your browser)")
 			}
@@ -386,11 +391,23 @@ func canOpenBrowser() bool {
 	return false
 }
 
+// mayOpen reports whether the approval page a server named is opened unasked:
+// a web page, and for a self-hosted server one of its own. Any other is only
+// printed.
+func mayOpen(srv hosts.Server, page string) bool {
+	u, err := url.Parse(page)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if !srv.SelfHosted() {
+		return true
+	}
+	at, err := hosts.ParseAddress(page)
+	return err == nil && at == srv.URL
+}
+
 // openBrowser opens the plain verification URL, never the one carrying the code.
 func openBrowser(url string) error {
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return errors.New("not a web address") // it comes from the server
-	}
 	name := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		name = "open"
