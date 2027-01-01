@@ -3,7 +3,6 @@ package run
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"github.com/tryatlas/cli/internal/agents/acp"
 	"github.com/tryatlas/cli/internal/agents/acp/acptest"
 	"github.com/tryatlas/cli/internal/capture/store"
+	capsync "github.com/tryatlas/cli/internal/capture/sync"
 	"github.com/tryatlas/cli/internal/project"
 )
 
@@ -25,10 +25,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-type noTokens struct{}
-
-func (noTokens) Token(context.Context) (string, error) { return "", errors.New("signed out") }
-func (noTokens) Invalidate()                           {}
+// signedOut is a drain with nobody signed in.
+func signedOut(context.Context) *capsync.Client { return nil }
 
 // testView records what reached the view and allows every permission.
 type testView struct {
@@ -98,7 +96,7 @@ func fakeCommand(scenario string, caps string) acp.Command {
 func start(t *testing.T, scenario, caps string, v View) (*Session, *Host, string) {
 	t.Helper()
 	root := testProject(t)
-	h, err := StartHost(root, HostOptions{Version: "test", Ingest: "http://127.0.0.1:1", Tokens: noTokens{}})
+	h, err := StartHost(root, HostOptions{Version: "test", Connect: signedOut})
 	if err != nil {
 		t.Fatal(err)
 	}

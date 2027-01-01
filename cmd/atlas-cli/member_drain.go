@@ -71,11 +71,11 @@ func drainMember(ctx context.Context, c *capsync.Client, dir string) (capsync.Re
 
 // drainMembers drains the member stores now and every memberDrainEvery,
 // until ctx ends.
-func drainMembers(ctx context.Context, c *capsync.Client, ws string) {
+func drainMembers(ctx context.Context, connect capsync.Connect, ws string) {
 	t := time.NewTicker(memberDrainEvery)
 	defer t.Stop()
 	for {
-		drainMembersOnce(ctx, c, ws)
+		drainMembersOnce(ctx, connect(ctx), ws)
 		select {
 		case <-ctx.Done():
 			return

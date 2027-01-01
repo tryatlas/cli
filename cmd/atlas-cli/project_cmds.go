@@ -106,8 +106,9 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		sess, err = a.Refresh(ctx)
 		if errors.Is(err, auth.ErrSignedOut) && guided {
 			i, cerr := chooseStep(tui.Step{Title: "Account"}, "You are not signed in to Atlas.", []tui.Choice{
-				{Label: "Sign in", Detail: "opens the browser; sessions and memory sync to a cloud Project"},
+				{Label: "Sign in to Atlas Cloud", Detail: "opens the browser; sessions and memory sync to a cloud Project"},
 				{Label: "Set up locally", Detail: "nothing leaves this machine"},
+				{Label: "Sign in to a local server", Detail: "the Atlas server you or your team run"},
 			}, 0)
 			if cerr != nil {
 				return cerr
@@ -115,7 +116,22 @@ func runInit(cmd *cobra.Command, _ []string) error {
 			if i == 1 {
 				local = true
 			} else {
-				if err := runLogin(cmd, nil); err != nil {
+				srv := hosts.Cloud
+				if i == 2 {
+					address, err := chooseName(tui.Step{Title: "Account"}, "What is the server's address?", "such as http://localhost:8000", "", func(v string) string {
+						if _, err := hosts.ParseAddress(v); err != nil {
+							return err.Error()
+						}
+						return ""
+					})
+					if err != nil {
+						return err
+					}
+					if srv, err = pickServer(cmd, address, false); err != nil {
+						return err
+					}
+				}
+				if err := signIn(cmd, srv); err != nil {
 					return err
 				}
 				sess, err = a.Refresh(ctx)
@@ -124,11 +140,19 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		if !local && sess == nil {
 			return err
 		}
+		if !local {
+			if err := mayBind(sess); err != nil {
+				return err
+			}
+		}
 	}
 	// A member Project is in its workspace's organisation (ADR-0016).
 	wantOrg := ""
 	if joinWS != "" && !local {
 		if wb, err := bindingOf(ctx, joinWS); err == nil && wb != nil && wb.OrgID != nil {
+			if err := onServerOf(joinWS, sess); err != nil {
+				return err
+			}
 			wantOrg = *wb.OrgID
 		}
 	}
@@ -199,7 +223,7 @@ func bindFolder(cmd *cobra.Command, a *auth.Auth, sess *auth.Session, local bool
 	if prev, err := st.Binding(ctx); err != nil {
 		return err
 	} else if prev != nil {
-		fmt.Fprintf(errOut, "This folder is already bound (%s).\n", describeBinding(prev, sess))
+		fmt.Fprintf(errOut, "This folder is already bound (%s).\n", describeBinding(launch, prev, sess))
 		if err := confirm(cmd, yes, "Bind it again?"); err != nil {
 			return err
 		}
@@ -228,7 +252,8 @@ func bindFolder(cmd *cobra.Command, a *auth.Auth, sess *auth.Session, local bool
 	if err != nil {
 		return err
 	}
-	ic := ingest.New(hosts.Ingest(), a.Tokens())
+	acc := a.AccountOf(sess) // one read: the organisations, the address and the tokens go together
+	ic := ingest.New(acc.Server.Ingest(), acc.Tokens)
 	ws, how, err := pickProject(cmd, ic, org, launch, fp, steps.cloud())
 	if err != nil {
 		return err
@@ -240,7 +265,7 @@ func bindFolder(cmd *cobra.Command, a *auth.Auth, sess *auth.Session, local bool
 	// A cloud Project imports on-disk transcripts only after the user confirms
 	// the disclosure in the app (evidence-capture.md §7.5), so this stays 0.
 	b.ImportApproved = false
-	if err := st.BindCloud(ctx, b, now()); err != nil {
+	if err := st.BindCloud(ctx, acc.Server, b, now()); err != nil {
 		return err
 	}
 	if !guided { // on a terminal the Project step's line says it
@@ -552,7 +577,9 @@ func deref(p *string) string {
 	return *p
 }
 
-func describeBinding(b *store.Binding, s *auth.Session) string {
+// describeBinding says where the Project at root goes, naming the server when
+// it is not Atlas Cloud.
+func describeBinding(root string, b *store.Binding, s *auth.Session) string {
 	if b.Mode != store.ModeCloud {
 		return "local, not synced"
 	}
@@ -568,7 +595,13 @@ func describeBinding(b *store.Binding, s *auth.Session) string {
 	if proj == "" {
 		proj = deref(b.RemoteWorkspaceID)
 	}
-	return fmt.Sprintf("cloud: %s / %s", org, proj)
+	where := "cloud"
+	if home, err := store.HomeOf(root); err != nil {
+		where = "cloud, server unknown"
+	} else if home != "" {
+		where = hosts.Label(home)
+	}
+	return fmt.Sprintf("%s: %s / %s", where, org, proj)
 }
 
 // ── Gates ────────────────────────────────────────────────────────────────────
@@ -669,6 +702,7 @@ func statusLines(cmd *cobra.Command, w io.Writer) error {
 				who = fmt.Sprintf("%s <%s>", s.Identity.Name, s.Identity.Email)
 			}
 			fmt.Fprintf(w, "Account:   %s\n", who)
+			fmt.Fprintf(w, "Server:    %s\n", serverLine(s.Server))
 			if id := s.ActiveOrgID(); id != "" {
 				fmt.Fprintf(w, "Org:       %s\n", orgLabel(s, id))
 			} else {
@@ -705,7 +739,7 @@ func statusLines(cmd *cobra.Command, w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "Project:   %s\n", p.Root)
-	fmt.Fprintf(w, "Binding:   %s\n", describeBinding(b, sess))
+	fmt.Fprintf(w, "Binding:   %s\n", describeBinding(p.Root, b, sess))
 	switch {
 	case p.Kind == project.KindWorkspace:
 		fmt.Fprintf(w, "Workspace: %s\n", workspaceStatus(ctx, p.Root))
@@ -724,7 +758,7 @@ func statusLines(cmd *cobra.Command, w io.Writer) error {
 		_ = l.Release()
 		fmt.Fprintln(w, "Recorder:  idle")
 	}
-	printCaptureHealth(ctx, w, st, p.Root, b)
+	printCaptureHealth(ctx, w, st, p.Root, b, sess)
 	printMemoryHealth(ctx, w, p.ScopeRoot)
 	fmt.Fprintf(w, "Search:    %s\n", describePlan(embed.Current()))
 	printSync(w, p.Root)
@@ -734,7 +768,7 @@ func statusLines(cmd *cobra.Command, w io.Writer) error {
 
 // printCaptureHealth: sessions, attention flags, open turns, the commit
 // cursor and rewrites, and the cloud outbox.
-func printCaptureHealth(ctx context.Context, w io.Writer, st *store.Store, root string, b *store.Binding) {
+func printCaptureHealth(ctx context.Context, w io.Writer, st *store.Store, root string, b *store.Binding, sess *auth.Session) {
 	h, err := st.CaptureHealth(ctx, root)
 	if err != nil {
 		fmt.Fprintf(w, "Capture:   unreadable (%v)\n", err)
@@ -773,6 +807,12 @@ func printCaptureHealth(ctx context.Context, w io.Writer, st *store.Store, root 
 	state := "ok"
 	if b.DrainState == store.DrainNotAuthorized {
 		state = "refused by the server (403): check your access, then atlas-cli capture sync"
+	}
+	if sess != nil {
+		by := store.Sender{Server: sess.Server, Orgs: sess.OrgIDs()}
+		if parked := store.MaySend(root, b, by); parked != nil {
+			state = "parked: " + parked.Reason
+		}
 	}
 	fmt.Fprintf(w, "Sync:      %s · %d sent, %d pending, %d failed", state, counts[store.SyncSent], counts[store.SyncPending], counts[store.SyncFailed])
 	if counts[store.SyncFailed] > 0 {

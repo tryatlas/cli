@@ -13,7 +13,7 @@ import (
 func chatWithFake(t *testing.T) (*Chat, *Host) {
 	t.Helper()
 	root := testProject(t)
-	h, err := StartHost(root, HostOptions{Version: "test", Ingest: "http://127.0.0.1:1", Tokens: noTokens{}})
+	h, err := StartHost(root, HostOptions{Version: "test", Connect: signedOut})
 	if err != nil {
 		t.Fatal(err)
 	}

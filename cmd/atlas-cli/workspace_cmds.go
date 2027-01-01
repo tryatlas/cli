@@ -113,7 +113,7 @@ func runWorkspaceShow(cmd *cobra.Command, _ []string) error {
 	b, _ := bindingOf(ctx, ws)
 	bound := "not bound"
 	if b != nil {
-		bound = describeBinding(b, nil)
+		bound = describeBinding(ws, b, nil)
 	}
 	fmt.Fprintf(out, "Workspace: %s (%s)\n", ws, bound)
 

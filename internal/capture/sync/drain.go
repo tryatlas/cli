@@ -39,10 +39,11 @@ const (
 	RateLimited                  // 429
 	NotAuthorized                // 403: drain_state = not_authorized
 	SignedOut                    // no token, or a 401 after the one refresh
+	Parked                       // the Project belongs to another account (store.MaySend)
 )
 
 func (o Outcome) String() string {
-	return [...]string{"idle", "done", "offline", "rate limited", "not authorized", "signed out"}[o]
+	return [...]string{"idle", "done", "offline", "rate limited", "not authorized", "signed out", "parked"}[o]
 }
 
 // Report counts one pass.
@@ -52,19 +53,27 @@ type Report struct {
 	Failed     int
 	Retired    int64
 	RetryAfter time.Duration // from a 429
+	Reason     string        // why the Project is parked
 }
 
-// Client is the HTTP side of the drain.
+// Client is the HTTP side of the drain, for one account: where it sends, its
+// tokens and who it sends as never change under it. A nil client is nobody
+// signed in.
 type Client struct {
 	Base   string
 	Tokens ingest.Tokens
+	Sender store.Sender
 	HTTP   *http.Client
 }
 
-// NewClient returns a client with the 30 s timeout.
-func NewClient(base string, tokens ingest.Tokens) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), Tokens: tokens, HTTP: &http.Client{Timeout: timeout}}
+// NewClient returns a client with the 30 s timeout that sends as by.
+func NewClient(base string, tokens ingest.Tokens, by store.Sender) *Client {
+	return &Client{Base: strings.TrimRight(base, "/"), Tokens: tokens, Sender: by, HTTP: &http.Client{Timeout: timeout}}
 }
+
+// Connect is the client of whoever is signed in now, nil for nobody. A
+// background drain asks before every pass, so it follows a change of account.
+type Connect func(ctx context.Context) *Client
 
 // stop ends a pass early with an outcome.
 type stop struct {
@@ -183,6 +192,9 @@ func (p *pass) post(ctx context.Context, batch []item) error {
 	if code >= 200 && code < 300 {
 		return p.apply(ctx, batch, resp)
 	}
+	if p.c.Sender.Server.SelfHosted() && (code == http.StatusNotFound || code == http.StatusMethodNotAllowed) {
+		return &stop{outcome: Offline} // a proxy in front of the server is wrong; the rows are fine
+	}
 	if len(batch) == 1 {
 		p.rep.Failed++
 		return p.st.MarkFailed(ctx, batch[0].kind, batch[0].id)
@@ -274,6 +286,14 @@ func Drain(ctx context.Context, c *Client, st *store.Store, budget time.Duration
 	}
 	t, ok := TargetOf(b)
 	if !ok {
+		return rep, nil
+	}
+	if c == nil {
+		rep.Outcome = SignedOut
+		return rep, nil
+	}
+	if parked := store.MaySend(st.Root, b, c.Sender); parked != nil {
+		rep.Outcome, rep.Reason = Parked, parked.Reason
 		return rep, nil
 	}
 	if b.DrainState == store.DrainNotAuthorized {

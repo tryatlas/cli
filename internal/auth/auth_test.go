@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 // fakeAuth is a scripted auth host. Each handler may be replaced per test.
@@ -270,7 +272,7 @@ func TestLoginWritesTheDesktopFile(t *testing.T) {
 	f.on("POST /device/code", 200, deviceCodeBody)
 	f.polls = []func(http.ResponseWriter){jsonResp(200, `{"access_token":"session-tok","token_type":"Bearer"}`)}
 	serveIdentity(f)
-	if _, err := a.Login(context.Background(), func(Prompt) {}); err != nil {
+	if _, err := a.Login(context.Background(), hosts.Cloud, func(Prompt) {}); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"GET /get-session", "GET /organization/list", "GET /token"} {
@@ -317,7 +319,7 @@ func TestLoginWritesTheDesktopFile(t *testing.T) {
 func TestRefreshKeepsWhatFailedToLoad(t *testing.T) {
 	a, f, _ := newTestAuth(t)
 	serveIdentity(f)
-	if err := a.Store.Save(freshSession("session-tok", "s")); err != nil {
+	if err := a.Store.Save(freshSession(hosts.Cloud, "session-tok", "s")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Refresh(context.Background()); err != nil {
@@ -343,7 +345,7 @@ func TestRefreshKeepsWhatFailedToLoad(t *testing.T) {
 func TestOnlyA401FromTokenClearsTheSession(t *testing.T) {
 	a, f, _ := newTestAuth(t)
 	serveIdentity(f)
-	_ = a.Store.Save(freshSession("session-tok", "s"))
+	_ = a.Store.Save(freshSession(hosts.Cloud, "session-tok", "s"))
 	f.on("GET /token", 403, `{"code":"nope"}`)
 	if _, err := a.Refresh(context.Background()); err == nil {
 		t.Fatal("want the 403 reported")
@@ -362,7 +364,7 @@ func TestOnlyA401FromTokenClearsTheSession(t *testing.T) {
 
 func TestRefreshDoesNotResurrectASignedOutFile(t *testing.T) {
 	a, f, _ := newTestAuth(t)
-	_ = a.Store.Save(freshSession("session-tok", "s"))
+	_ = a.Store.Save(freshSession(hosts.Cloud, "session-tok", "s"))
 	serveIdentity(f)
 	f.handlers["GET /token"] = func(w http.ResponseWriter, _ *http.Request) {
 		_ = a.Store.Clear() // the desktop signs out while we are on the network
@@ -377,7 +379,7 @@ func TestRefreshDoesNotResurrectASignedOutFile(t *testing.T) {
 func TestPinSurvivesRefreshAndSeedsActiveOrg(t *testing.T) {
 	a, f, _ := newTestAuth(t)
 	serveIdentity(f)
-	_ = a.Store.Save(freshSession("session-tok", "s"))
+	_ = a.Store.Save(freshSession(hosts.Cloud, "session-tok", "s"))
 	if _, err := a.SetActiveOrg("org_2"); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +399,7 @@ func TestLogoutDeletesFirstThenRevokesOnce(t *testing.T) {
 		want   bool
 	}{{200, true}, {401, true}, {500, false}} {
 		a, f, _ := newTestAuth(t)
-		_ = a.Store.Save(freshSession("session-tok", "s"))
+		_ = a.Store.Save(freshSession(hosts.Cloud, "session-tok", "s"))
 		f.handlers["POST /sign-out"] = func(w http.ResponseWriter, _ *http.Request) {
 			if _, ok := a.Store.Load(); ok {
 				t.Error("file still present when /sign-out was sent")

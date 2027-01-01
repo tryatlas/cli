@@ -111,8 +111,10 @@ func newWhoamiCmd() *cobra.Command {
 }
 
 func newLoginCmd() *cobra.Command {
-	c := withRun(leaf("login", "Sign in with the Atlas device grant (same server as the desktop app)", cobra.NoArgs), runLogin)
+	c := withRun(leaf("login", "Sign in to Atlas Cloud, or to a local server with --server (the same account as the desktop app)", cobra.NoArgs), runLogin)
 	c.Flags().Bool("no-browser", false, "print the verification URL and code instead of opening a browser")
+	c.Flags().String("server", "", "sign in to the Atlas server you or your team run at this address, such as http://localhost:8000")
+	c.Flags().Bool("allow-http", false, "sign in over an unencrypted connection on a private network without asking")
 	return c
 }
 

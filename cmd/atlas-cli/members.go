@@ -25,6 +25,7 @@ type memberBinder struct {
 	ws  string         // the workspace folder
 	wsb *store.Binding // its binding
 	ic  *ingest.Client // nil when the workspace is local
+	srv hosts.Server   // the server ic talks to
 	org auth.Org       // the workspace's organisation, when it is in the cloud
 	vis string         // who sees a new cloud Project: org or restricted
 	// group is the workspace's cloud group (ADR-0018); nil when local.
@@ -69,6 +70,13 @@ func newMemberBinder(ctx context.Context, ws, vis string) (*memberBinder, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := onServerOf(ws, sess); err != nil {
+		return nil, err
+	}
+	if err := mayBind(sess); err != nil {
+		return nil, err
+	}
+	mb.srv = sess.Server
 	mb.org = auth.Org{ID: *wsb.OrgID, Name: *wsb.OrgID}
 	if sess.Identity != nil && sess.Identity.Orgs != nil {
 		found := false
@@ -81,7 +89,12 @@ func newMemberBinder(ctx context.Context, ws, vis string) (*memberBinder, error)
 			return nil, fmt.Errorf("the workspace is in the organisation %s, which you are not in (atlas-cli org list)", *wsb.OrgID)
 		}
 	}
-	mb.ic = ingest.New(hosts.Ingest(), a.Tokens())
+	acc := a.AccountOf(sess)
+	mb.ic = ingest.New(acc.Server.Ingest(), acc.Tokens)
+	if !acc.Server.Has(hosts.FeatureGroups) { // as an organisation without them: nothing to say
+		mb.group = &cloudGroup{ic: mb.ic, org: mb.org.ID, id: deref(wsb.RemoteWorkspaceID)}
+		return mb, nil
+	}
 	mb.group = openGroup(ctx, mb.ic, mb.org.ID, deref(wsb.RemoteWorkspaceID))
 	mb.group.adopt = askAdopt(false)
 	return mb, nil
@@ -117,13 +130,13 @@ func (mb *memberBinder) bind(ctx context.Context, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if b == nil || !project.SameOrg(b, mb.wsb) {
+		if b == nil || !project.SameOrg(dir, b, mb.ws, mb.wsb) {
 			return "", errors.New("it is bound to another organisation than the workspace")
 		}
 		if err := project.Join(dir, mb.ws); err != nil {
 			return "", err
 		}
-		return mb.placed(ctx, dir, "joined as it was bound: "+describeBinding(b, nil)), nil
+		return mb.placed(ctx, dir, "joined as it was bound: "+describeBinding(dir, b, nil)), nil
 	}
 	how, err := mb.bindNew(ctx, dir)
 	if err != nil || mb.group == nil {
@@ -170,7 +183,7 @@ func (mb *memberBinder) bindNew(ctx context.Context, dir string) (string, error)
 			b.Slug = &ws.Slug
 		}
 		b.ImportApproved = false // as for any cloud Project (bindFolder)
-		if err := st.BindCloud(ctx, b, now()); err != nil {
+		if err := st.BindCloud(ctx, mb.srv, b, now()); err != nil {
 			return "", err
 		}
 		how = fmt.Sprintf("%s / %s, %s", mb.org.Name, ws.Label(), match)

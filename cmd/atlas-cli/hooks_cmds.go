@@ -147,13 +147,16 @@ func runHookExtract(cmd *cobra.Command, _ []string) error {
 		return nil //nolint:nilerr // signed out: the desktop's extractor also needs a sign-in
 	}
 	s, err := a.Session()
-	if err != nil {
+	if err != nil || s.Server.SelfHosted() {
+		// Signed out, or an account whose token the gateway of Atlas Cloud must
+		// never see (ADR-0019).
 		return nil //nolint:nilerr // signed out
 	}
+	acc := a.AccountOf(s)
 	n, err := extract.Run(ctx, extract.Options{Root: root, Agent: agent, Session: session, Final: final,
 		Gateway: hosts.Gateway(),
 		Auth: func(ctx context.Context) (string, string, error) {
-			tok, err := a.Tokens().Token(ctx)
+			tok, err := acc.Tokens.Token(ctx)
 			return tok, s.ActiveOrgID(), err
 		}})
 	switch {
@@ -190,7 +193,7 @@ func syncAfterHook(ctx context.Context, st *store.Store, d hooks.Delivery) {
 	if d.Tool != nil {
 		budget = time.Second // the agent waits on a post-tool hook: keep it short
 	}
-	_, _ = capsync.Drain(ctx, syncClient(), st, budget, time.Now)
+	_, _ = capsync.Drain(ctx, newConnector().client(), st, budget, time.Now)
 }
 
 // banner is the SessionStart message: what is on, and which Project.

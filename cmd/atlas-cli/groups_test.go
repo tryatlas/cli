@@ -267,7 +267,7 @@ func TestWorkspaceUpgradeLocal(t *testing.T) {
 		t.Fatalf("frontend: %+v", b)
 	}
 	// FR-11: a local member has nothing to drain.
-	if n := drainMembersOnce(context.Background(), syncClient(), filepath.Dir(frontend)); n != 0 {
+	if n := drainMembersOnce(context.Background(), newConnector().client(), filepath.Dir(frontend)); n != 0 {
 		t.Fatalf("drained %d local stores", n)
 	}
 }

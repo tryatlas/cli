@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 // The example from SPEC §3.5 / evidence-auth.md §4.2, in serde_json's pretty
@@ -54,7 +56,7 @@ func TestFullFileRoundTripsByteForByte(t *testing.T) {
 }
 
 func TestFreshGrantFileShape(t *testing.T) {
-	s := freshSession("tok-2", "2026-10-10T12:00:00+00:00")
+	s := freshSession(hosts.Cloud, "tok-2", "2026-10-10T12:00:00+00:00")
 	got, _ := s.encode()
 	want := `{
   "sessionToken": "tok-2",
@@ -156,7 +158,7 @@ func TestStoreSaveLoadClear(t *testing.T) {
 	if _, ok := st.Load(); ok {
 		t.Fatal("missing file should read as signed out")
 	}
-	s := freshSession("tok-3", "2026-10-10T12:00:00+00:00")
+	s := freshSession(hosts.Cloud, "tok-3", "2026-10-10T12:00:00+00:00")
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}

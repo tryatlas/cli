@@ -23,8 +23,6 @@ import (
 	capsync "github.com/tryatlas/cli/internal/capture/sync"
 	"github.com/tryatlas/cli/internal/clistate"
 	"github.com/tryatlas/cli/internal/hooks"
-	"github.com/tryatlas/cli/internal/hosts"
-	"github.com/tryatlas/cli/internal/ingest"
 	"github.com/tryatlas/cli/internal/listener"
 	"github.com/tryatlas/cli/internal/project"
 	atlasrun "github.com/tryatlas/cli/internal/run"
@@ -81,6 +79,13 @@ func runCaptureSync(retry bool) func(*cobra.Command, []string) error {
 		}
 		return tui.Work(out, title, func(step tui.StepFunc) (string, error) {
 			var lines []string
+			c, parked, err := clientFor(ctx, st)
+			if err != nil {
+				return "", err
+			}
+			if parked != nil { // no row changes state
+				return "", fmt.Errorf("nothing was sent: this Project is parked: %w", parked)
+			}
 			if retry {
 				n, err := st.RetryFailed(ctx)
 				if err != nil {
@@ -103,7 +108,6 @@ func runCaptureSync(retry bool) func(*cobra.Command, []string) error {
 				}
 			}
 			total := capsync.Report{}
-			c := syncClient()
 			for {
 				rep, err := capsync.Drain(ctx, c, st, capsync.Budget, time.Now)
 				if err != nil {
@@ -112,7 +116,7 @@ func runCaptureSync(retry bool) func(*cobra.Command, []string) error {
 				total.Sent += rep.Sent
 				total.Failed += rep.Failed
 				total.Retired += rep.Retired
-				total.Outcome = rep.Outcome
+				total.Outcome, total.Reason = rep.Outcome, rep.Reason
 				step(fmt.Sprintf("%d row(s) sent", total.Sent))
 				if rep.Outcome != capsync.Done || rep.Sent+rep.Failed == 0 {
 					break
@@ -128,6 +132,8 @@ func runCaptureSync(retry bool) func(*cobra.Command, []string) error {
 				return "", fmt.Errorf("%s The ingest server asked to slow down; try again later", summary)
 			case capsync.NotAuthorized:
 				return "", fmt.Errorf("%s The ingest server refused this Project (403); check your access with atlas-cli status", summary)
+			case capsync.Parked: // the account changed since it was asked above
+				return "", fmt.Errorf("%s This Project is parked: %s", summary, total.Reason)
 			case capsync.SignedOut:
 				return "", fmt.Errorf("%s Not signed in; run atlas-cli login", summary)
 			}
@@ -241,7 +247,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		}
 		mctx, stopMembers := context.WithCancel(ctx)
 		defer stopMembers()
-		go drainMembers(mctx, syncClient(), p.Root) // FR-11
+		go drainMembers(mctx, newConnector().connect, p.Root) // FR-11
 	}
 	every, _ := cmd.Flags().GetDuration("import-every")
 	var im *atlasrun.Importer
@@ -466,26 +472,34 @@ func alive(pid int) bool {
 
 // hostOptions are the listener host's settings for this CLI.
 func hostOptions(daemon bool) atlasrun.HostOptions {
-	return atlasrun.HostOptions{Version: version, Ingest: hosts.Ingest(), Tokens: tokenSource(), Daemon: daemon}
+	return atlasrun.HostOptions{Version: version, Connect: newConnector().connect, Daemon: daemon}
 }
 
-// syncClient is the drain's HTTP client with the signed-in user's tokens.
-func syncClient() *capsync.Client { return capsync.NewClient(hosts.Ingest(), tokenSource()) }
-
-// tokenSource is the signed-in user's JWT source, or one that always says
-// signed out.
-func tokenSource() ingest.Tokens {
-	if a, err := newAuth(); err == nil && a != nil {
-		return a.Tokens()
+// clientFor is the drain client for a sync a person asked for, and why the
+// Project st holds may not be sent, if so. Organisations that are unknown or
+// out of date are asked for first.
+func clientFor(ctx context.Context, st *store.Store) (*capsync.Client, *store.Parked, error) {
+	cn := newConnector()
+	c := cn.client()
+	b, err := st.Binding(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
-	return signedOut{}
+	if _, ok := capsync.TargetOf(b); !ok || c == nil {
+		return c, nil, nil
+	}
+	parked := store.MaySend(st.Root, b, c.Sender)
+	if parked != nil && parked.Stale {
+		if _, err := cn.a.Refresh(ctx); errors.Is(err, auth.ErrSignedOut) {
+			return nil, nil, nil
+		}
+		if c = cn.client(); c == nil {
+			return nil, nil, nil
+		}
+		parked = store.MaySend(st.Root, b, c.Sender)
+	}
+	return c, parked, nil
 }
-
-// signedOut is the token source when no session file can be opened.
-type signedOut struct{}
-
-func (signedOut) Token(context.Context) (string, error) { return "", auth.ErrSignedOut }
-func (signedOut) Invalidate()                           {}
 
 // runCaptureImport imports native-UI sessions now: in this process when the
 // store is free, else by asking the running listener.

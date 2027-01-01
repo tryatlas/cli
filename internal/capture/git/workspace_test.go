@@ -9,6 +9,7 @@ import (
 
 	"github.com/tryatlas/cli/internal/capture/record"
 	"github.com/tryatlas/cli/internal/capture/store"
+	"github.com/tryatlas/cli/internal/hosts"
 	"github.com/tryatlas/cli/internal/project"
 )
 
@@ -37,7 +38,7 @@ func TestAWorkspaceSessionLinksToAMembersCommit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	org, id := "org-1", "ws-shop"
-	if err := st.BindCloud(ctx, store.Binding{WorkspaceID: ws, Root: ws, OrgID: &org, RemoteWorkspaceID: &id, Enabled: true}, time.Now()); err != nil {
+	if err := st.BindCloud(ctx, hosts.Cloud, store.Binding{WorkspaceID: ws, Root: ws, OrgID: &org, RemoteWorkspaceID: &id, Enabled: true}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := project.SetWorkspace(ws, true); err != nil {

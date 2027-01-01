@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tryatlas/cli/internal/capture/store"
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 func TestReposOfAWorkspace(t *testing.T) {
@@ -62,7 +63,7 @@ func cloudBind(t *testing.T, dir, org, id string) {
 	}
 	defer s.Close()
 	c := canon(t, dir)
-	if err := s.BindCloud(context.Background(), store.Binding{WorkspaceID: c, Root: c, OrgID: &org, RemoteWorkspaceID: &id, Enabled: true}, time.Now()); err != nil {
+	if err := s.BindCloud(context.Background(), hosts.Cloud, store.Binding{WorkspaceID: c, Root: c, OrgID: &org, RemoteWorkspaceID: &id, Enabled: true}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

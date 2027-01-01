@@ -270,7 +270,7 @@ func leaveGroup(ctx context.Context, out io.Writer, ws string, dirs []string) {
 	type member struct{ name, id string }
 	var ms []member
 	for _, d := range dirs {
-		if b, err := bindingOf(ctx, d); err == nil && b != nil && b.Mode == store.ModeCloud && b.RemoteWorkspaceID != nil {
+		if b, err := bindingOf(ctx, d); err == nil && b != nil && b.Mode == store.ModeCloud && b.RemoteWorkspaceID != nil && store.SameHome(ws, d) {
 			ms = append(ms, member{filepath.Base(d), *b.RemoteWorkspaceID})
 		}
 	}
@@ -283,11 +283,20 @@ func leaveGroup(ctx context.Context, out io.Writer, ws string, dirs []string) {
 		fmt.Fprintf(out, "Cloud: %v; %s.\n", err, later)
 		return
 	}
-	if _, err := a.Refresh(ctx); err != nil {
+	sess, err := a.Refresh(ctx)
+	if err != nil {
 		fmt.Fprintf(out, "Cloud: not signed in; %s.\n", later)
 		return
 	}
-	ic := ingest.New(hosts.Ingest(), a.Tokens())
+	if err := onServerOf(ws, sess); err != nil {
+		fmt.Fprintf(out, "Cloud: %v; %s.\n", err, later)
+		return
+	}
+	if !sess.Server.Has(hosts.FeatureGroups) {
+		return
+	}
+	acc := a.AccountOf(sess)
+	ic := ingest.New(acc.Server.Ingest(), acc.Tokens)
 	reg, err := ic.Registry(ctx, *wsb.OrgID)
 	if err != nil || !reg.Groups {
 		return
