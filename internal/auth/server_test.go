@@ -196,3 +196,43 @@ func TestTheCachedTokenOutlivesAReread(t *testing.T) {
 		t.Errorf("minted %d times", n)
 	}
 }
+
+func TestLogoutLeavesAFileItCannotRead(t *testing.T) {
+	a, f, _ := newTestAuth(t)
+	body := []byte(`{"sessionToken":"a","server":{"url":"http://localhost:8000","token":"b"},"savedAt":"s"}`)
+	if err := os.WriteFile(a.Store.Path(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := a.Logout(context.Background()); ok || !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if got, _ := os.ReadFile(a.Store.Path()); string(got) != string(body) {
+		t.Errorf("the file was touched: %q", got)
+	}
+	if n := f.count("POST /sign-out"); n != 0 {
+		t.Errorf("sign-out sent %d times", n)
+	}
+}
+
+func TestARepeatSignInRevokesTheSessionItReplaces(t *testing.T) {
+	a, f, _ := newTestAuth(t)
+	_ = a.Store.Save(freshSession(hosts.Cloud, "old-tok", "s"))
+	f.on("POST /device/code", 200, deviceCodeBody)
+	f.polls = []func(http.ResponseWriter){jsonResp(200, `{"access_token":"new-tok","token_type":"Bearer"}`)}
+	serveIdentity(f)
+	f.handlers["POST /sign-out"] = func(w http.ResponseWriter, _ *http.Request) {
+		if s, ok := a.Store.Load(); !ok || s.SessionToken != "new-tok" {
+			t.Error("the old session was revoked before the new one was saved")
+		}
+		w.WriteHeader(200)
+	}
+	if _, err := a.Login(context.Background(), hosts.Cloud, func(Prompt) {}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count("POST /sign-out"); n != 1 || f.bearers["POST /sign-out"] != "Bearer old-tok" {
+		t.Errorf("sign-out sent %d time(s) as %q", n, f.bearers["POST /sign-out"])
+	}
+	if s, ok := a.Store.Load(); !ok || s.SessionToken != "new-tok" {
+		t.Errorf("%+v %v", s, ok)
+	}
+}

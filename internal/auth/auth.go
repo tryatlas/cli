@@ -91,13 +91,22 @@ func (a *Auth) Login(ctx context.Context, srv hosts.Server, show func(Prompt)) (
 	}
 	a.mu.Lock()
 	// Asked again: the app may have changed accounts while the code waited.
+	var old string
 	if err = a.MayLogin(srv); err == nil {
+		if cur, ok := a.Store.Load(); ok && cur.SessionToken != token {
+			old = cur.SessionToken
+		}
 		err = a.Store.Save(freshSession(srv, token, timefmt.RFC3339(a.clk.now())))
 	}
 	a.mu.Unlock()
 	if err != nil {
 		c.SignOut(ctx, token) // nothing will ever use it
 		return nil, err
+	}
+	if old != "" {
+		// The session this sign-in replaced, revoked at its own server once
+		// the new one is saved (contract A5). Best effort.
+		c.SignOut(ctx, old)
 	}
 	s, _ := a.Refresh(ctx)
 	if s == nil {
@@ -282,20 +291,23 @@ func (a *Auth) SetActiveOrg(orgID string) (*Session, error) {
 
 // Logout deletes the local file (and the desktop's avatar cache file) first,
 // then revokes the session on the server once. It reports whether the server
-// confirmed; false means the server session may outlive the local one.
+// confirmed; false means the server session may outlive the local one. A file
+// this CLI cannot read is left alone, like everywhere else: it may be a
+// sign-in a newer program wrote, and deleting it would revoke nothing.
 func (a *Auth) Logout(ctx context.Context) (bool, error) {
 	a.mu.Lock()
 	s, ok := a.Store.Load()
+	if !ok {
+		a.mu.Unlock()
+		return false, ErrSignedOut
+	}
 	err := a.Store.Clear()
-	if ok && s.Identity != nil && s.Identity.AvatarPath != nil {
+	if s.Identity != nil && s.Identity.AvatarPath != nil {
 		removeAvatar(a.Store.Dir, *s.Identity.AvatarPath)
 	}
 	a.mu.Unlock()
 	if err != nil {
 		return false, err
-	}
-	if !ok {
-		return false, ErrSignedOut
 	}
 	return a.For(s.Server).SignOut(ctx, s.SessionToken), nil
 }

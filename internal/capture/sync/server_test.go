@@ -32,10 +32,12 @@ func TestAParkedProjectSendsNothingAndChangesNothing(t *testing.T) {
 }
 
 func TestAWrongProxyNeverFailsARow(t *testing.T) {
-	for _, code := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+	// A redirect to another origin is not followed, so it counts too.
+	for _, code := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusTemporaryRedirect} {
 		st, _ := cloudStore(t)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost {
+				w.Header().Set("Location", "http://127.0.0.1:1/elsewhere")
 				w.WriteHeader(code)
 			}
 		}))
@@ -45,9 +47,11 @@ func TestAWrongProxyNeverFailsARow(t *testing.T) {
 			OrgID: ptr("org-1"), RemoteWorkspaceID: ptr("ws-1")}, t0); err != nil {
 			t.Fatal(err)
 		}
+		before := counts(t, st)
 		rep, err := Drain(context.Background(), NewClient(srv.URL, &tokens{}, store.Sender{Server: home, Orgs: []string{"org-1"}}), st, time.Minute, time.Now)
-		if err != nil || rep.Outcome != Offline || counts(t, st)["failed"] != 0 {
-			t.Errorf("%d: %+v %v %v", code, rep, err, counts(t, st))
+		after := counts(t, st)
+		if err != nil || rep.Outcome != Offline || after["failed"] != 0 || before["pending"] == 0 || after["pending"] != before["pending"] {
+			t.Errorf("%d: %+v %v, %v then %v", code, rep, err, before, after)
 		}
 	}
 }

@@ -70,6 +70,9 @@ func newMemberBinder(ctx context.Context, ws, vis string) (*memberBinder, error)
 	if err != nil {
 		return nil, err
 	}
+	if sess == nil { // signed out by another program while the refresh ran
+		return nil, auth.ErrSignedOut
+	}
 	if err := onServerOf(ws, sess); err != nil {
 		return nil, err
 	}

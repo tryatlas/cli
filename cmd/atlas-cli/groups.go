@@ -284,7 +284,7 @@ func leaveGroup(ctx context.Context, out io.Writer, ws string, dirs []string) {
 		return
 	}
 	sess, err := a.Refresh(ctx)
-	if err != nil {
+	if err != nil || sess == nil {
 		fmt.Fprintf(out, "Cloud: not signed in; %s.\n", later)
 		return
 	}

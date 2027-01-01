@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tryatlas/cli/internal/hosts"
 )
 
 // ClientID is the OAuth client the auth server knows. The CLI signs in exactly
@@ -74,7 +76,7 @@ type Client struct {
 // NewClient returns a client for base with a default HTTP client. The device
 // endpoints have no timeout; authenticated calls carry a 10 s one.
 func NewClient(base string) *Client {
-	return &Client{Base: strings.TrimRight(strings.TrimSpace(base), "/"), HTTP: &http.Client{}}
+	return &Client{Base: strings.TrimRight(strings.TrimSpace(base), "/"), HTTP: &http.Client{CheckRedirect: hosts.SameOrigin}}
 }
 
 func (c *Client) url(path string) string { return c.Base + path }

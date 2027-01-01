@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tryatlas/cli/internal/capture/store"
+	"github.com/tryatlas/cli/internal/hosts"
 	"github.com/tryatlas/cli/internal/ingest"
 	"github.com/tryatlas/cli/internal/project"
 )
@@ -68,7 +69,7 @@ type Client struct {
 
 // NewClient returns a client with the 30 s timeout that sends as by.
 func NewClient(base string, tokens ingest.Tokens, by store.Sender) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), Tokens: tokens, Sender: by, HTTP: &http.Client{Timeout: timeout}}
+	return &Client{Base: strings.TrimRight(base, "/"), Tokens: tokens, Sender: by, HTTP: &http.Client{Timeout: timeout, CheckRedirect: hosts.SameOrigin}}
 }
 
 // Connect is the client of whoever is signed in now, nil for nobody. A
@@ -133,6 +134,10 @@ func (p *pass) common(ctx context.Context, code int, hdr http.Header) error {
 	case code == http.StatusTooManyRequests:
 		return &stop{outcome: RateLimited, after: RetryAfter(hdr)}
 	case code >= 500:
+		return &stop{outcome: Offline}
+	case code >= 300 && code < 400:
+		// A redirect to another origin is not followed (hosts.SameOrigin):
+		// whatever sent it is in the way, and the rows are fine.
 		return &stop{outcome: Offline}
 	}
 	return nil

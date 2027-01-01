@@ -93,8 +93,12 @@ func applyUpdate(ctx context.Context, step func(label, value string), want strin
 	if note != "" {
 		step("Listener", note)
 	}
-	if n := restartOthers(here); n > 0 {
+	n, down := restartOthers(here)
+	if n > 0 {
 		step("Listener", plural(n, "other Project's listener", "other Projects' listeners")+" restarted too")
+	}
+	for _, root := range down {
+		step("Listener", "did not start again in "+root+"; run atlas-cli sync on there")
 	}
 	return fmt.Sprintf("Updated atlas-cli %s → %s.", version, tag), nil
 }
@@ -130,9 +134,9 @@ func restartListener(ctx context.Context) (root, note string) {
 
 // restartOthers puts the background listeners of every other Project on the
 // new binary too: an old one does not know which server a Project syncs to
-// (ADR-0019). One that will not stop is left as it was.
-func restartOthers(here string) int {
-	n := 0
+// (ADR-0019). One that will not stop is left as it was; down names the
+// Projects whose listener stopped and did not start again.
+func restartOthers(here string) (n int, down []string) {
 	for _, root := range clistate.Roots() {
 		rf := listener.ReadRunFile(root)
 		if root == here || rf == nil || !rf.Daemon || !alive(rf.PID) {
@@ -141,9 +145,11 @@ func restartOthers(here string) int {
 		if _, err := haltListener(root); err != nil {
 			continue
 		}
-		if _, _, err := launchListener(root, 0); err == nil {
-			n++
+		if _, _, err := launchListener(root, 0); err != nil {
+			down = append(down, root)
+			continue
 		}
+		n++
 	}
-	return n
+	return n, down
 }

@@ -59,7 +59,9 @@ func pickServer(cmd *cobra.Command, address string, allowHTTP bool) (hosts.Serve
 				return hosts.Server{}, fmt.Errorf("%s Pass --allow-http to go on", ans.Message)
 			}
 			fmt.Fprintln(errOut, "Warning:", ans.Message)
-			if err := confirm(cmd, false, "Sign in to "+ans.Server.URL+" over this connection?"); err != nil {
+			if err := confirm(cmd, false, "Sign in to "+ans.Server.URL+" over this connection?"); errors.Is(err, tui.ErrCancelled) {
+				return hosts.Server{}, errors.New("sign-in cancelled; nothing was saved")
+			} else if err != nil {
 				return hosts.Server{}, err
 			}
 			return ans.Server, nil
